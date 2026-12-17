@@ -1,0 +1,48 @@
+[project]
+name = "rag-sample"
+version = "0.1.0"
+description = "Production-grade RAG sample project (learning repo) — 13 engineering pillars across data governance, retrieval precision, agent orchestration, evaluation, and observability."
+requires-python = ">=3.12"
+dependencies = [
+    "rag-contracts",
+]
+
+[tool.uv.sources]
+rag-contracts = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.7",
+    "mypy>=1.13",
+]
+infra = [
+    "boto3>=1.35",
+    "python-dotenv>=1.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+# Service packages are added here as their own stages scaffold them
+# (Stage 1: services/ingestion_governance, Stage 2: services/mcp_retrieval_server
+# and services/rag_api, Stage 3: services/eval_runner).
+members = ["packages/*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+
+[tool.pytest.ini_options]
+testpaths = ["packages", "services"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

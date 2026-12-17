@@ -1,0 +1,20 @@
+{
+  "title": "RAG Sample — Overview (placeholder)",
+  "uid": "rag-overview",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "text",
+      "title": "Dashboard pending Stage 4",
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 0 },
+      "options": {
+        "mode": "markdown",
+        "content": "## RAG Sample Dashboard\n\nScaffolded in Stage 0; populated with real panels in **Stage 4** — end-to-end + per-stage latency histograms, cache hit/miss ratio, guardrail block counts, and feedback acceptance rate — once `services/rag_api` exposes `/metrics`.\n\nThe `Prometheus` datasource is already provisioned and pointed at `http://prometheus:9090`."
+      }
+    }
+  ]
+}
