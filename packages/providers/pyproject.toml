@@ -1,0 +1,22 @@
+[project]
+name = "rag-providers"
+version = "0.1.0"
+description = "Concrete adapters (Ollama/fastembed embeddings, DynamoDB, Qdrant) implementing the rag-contracts Protocols."
+requires-python = ">=3.12"
+dependencies = [
+    "rag-contracts",
+    "boto3>=1.35",
+    "qdrant-client>=1.12,<1.13", # pinned to match infra/docker-compose.yml's qdrant/qdrant:v1.12.4
+    "fastembed>=0.4",
+    "httpx>=0.27",
+]
+
+[tool.uv.sources]
+rag-contracts = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["providers"]

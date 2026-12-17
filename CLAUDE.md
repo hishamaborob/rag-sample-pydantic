@@ -29,6 +29,7 @@ The point of the project is for the user to *learn* each concept deeply, not jus
 
 ```
 packages/contracts/                    Shared Pydantic v2 models + storage/provider Protocol interfaces
+packages/providers/                    Concrete adapters (Ollama/fastembed embeddings, DynamoDB, Qdrant) — built in Stage 1, ahead of plan, because ingestion needs a real EmbeddingProvider to write vectors
 services/ingestion_governance/         Loader, dedup/stale-version auditor, ACL mapper, hash-diff updater, pluggable chunkers
 services/mcp_retrieval_server/         MCP server: search_knowledge_base, get_document_metadata, list_accessible_collections
 services/rag_api/                      FastAPI + PydanticAI orchestrator, guardrails, caching, tracing, /metrics, /feedback
@@ -53,7 +54,7 @@ Work proceeds in **6 sequential turns, Stage 0 through Stage 5**. Exactly **one 
 | Turn 1 (Planning) | Repo structure, interface contracts, docker-compose topology, confirm plan. **No application code.** |
 | Stage 0 | Scaffold repo, `pyproject.toml`, `infra/docker-compose.yml`, `packages/contracts/`, DynamoDB bootstrap script, `data/sample_docs/`, `.env.example`, `docs/00-architecture.md`. |
 | Stage 1 | Phase 1 — `services/ingestion_governance/` (auditor/dedup, ACL tagger, fixed/structure-aware/sentence-window chunkers, ingestion CLI), tests proving ACL isolation + chunking differences, `docs/01-phase1-data-governance.md`. |
-| Stage 2 | Phase 2 — `services/mcp_retrieval_server/` (embedding adapter, hybrid dense+sparse search w/ pre-retrieval ACL filters, PydanticAI query rewriting, pluggable reranker) + `services/rag_api/` PydanticAI agent wiring, structured citations, no-daemon tests, `docs/02-phase2-retrieval-mcp-generation.md`. |
+| Stage 2 | Phase 2 — `services/mcp_retrieval_server/` (hybrid dense+sparse search w/ pre-retrieval ACL filters reusing `packages/providers`, PydanticAI query rewriting, pluggable reranker) + `services/rag_api/` PydanticAI agent wiring, structured citations, no-daemon tests, `docs/02-phase2-retrieval-mcp-generation.md`. |
 | Stage 3 | Phase 3A — `services/eval_runner/` (50+ golden Q&A + RAG Triad + Langfuse logging), incremental re-indexing (hash-diff), input/output guardrails, first half of `docs/03-...md`. |
 | Stage 4 | Phase 3B — latency caching, stage timing, model routing, Prometheus `/metrics` + Grafana dashboard, `/feedback` endpoint, complete `docs/03-...md`. |
 | Stage 5 | `apps/web/` frontend, e2e smoke tests, `docs/04-refresher-cheatsheet.md`, final walkthrough. |
@@ -79,4 +80,4 @@ Rules:
 
 ## Current status
 
-Turn 1 (Planning) in progress/complete. No application code has been written. Next action requires explicit user confirmation: **"Ready for Stage 0?"**
+Stage 0 and Stage 1 complete and verified (see `docs/commits/stage-0.md` and `docs/commits/stage-1.md`). `packages/providers` was introduced in Stage 1, ahead of the original Stage 2 placement, because ingestion needed a real `EmbeddingProvider`/`VectorStore` to write to Qdrant — Stage 2 reuses it rather than rebuilding it. Next action requires explicit user confirmation: **"Ready for Stage 2?"**
