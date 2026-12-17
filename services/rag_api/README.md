@@ -1,5 +1,11 @@
 # services/rag_api
 
-Built across **Stage 2** (PydanticAI orchestrator + citations), **Stage 3** (guardrails), and **Stage 4** (caching, `/metrics`, `/feedback`). FastAPI app that connects to `services/mcp_retrieval_server` and never talks to storage directly.
+FastAPI + PydanticAI orchestrator agent. Connects to `services/mcp_retrieval_server` as a real MCP client (a separate OS process, stdio transport) — never imports storage adapters directly. Builds structured citations programmatically from whatever chunks the agent's tool calls actually retrieved.
 
-See [`docs/02-phase2-retrieval-mcp-generation.md`](../../docs/02-phase2-retrieval-mcp-generation.md) and [`docs/03-phase3-eval-guardrails-observability.md`](../../docs/03-phase3-eval-guardrails-observability.md) once those stages land.
+```bash
+uv run rag-api   # spawns mcp-retrieval-server itself; needs a running Ollama daemon for the real path
+```
+
+`POST /query` — `{"query": str, "user_id": str, "role": Role, "top_k"?: int}` → `RAGAnswer`.
+
+Guardrails, caching, tracing, `/metrics`, and `/feedback` land in Stage 3/4. See [`docs/02-phase2-retrieval-mcp-generation.md`](../../docs/02-phase2-retrieval-mcp-generation.md).

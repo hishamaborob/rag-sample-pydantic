@@ -65,6 +65,13 @@ class RetrievalRequest(BaseModel):
     use_hybrid: bool = True
 
 
+class SparseVector(BaseModel):
+    """BM25-style sparse vector for hybrid dense+sparse search in Qdrant."""
+
+    indices: list[int]
+    values: list[float]
+
+
 class RetrievedChunk(BaseModel):
     """A scored chunk coming back from hybrid search / reranking."""
 

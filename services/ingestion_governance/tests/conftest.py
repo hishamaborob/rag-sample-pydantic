@@ -1,14 +1,21 @@
-"""In-memory fakes for the storage Protocols, used by unit tests that
-shouldn't need Docker. Each one deliberately implements the same Protocol
-the DynamoDB/Qdrant adapters do — that's the point of depending on
-Protocols rather than concrete classes."""
+"""In-memory fakes for the storage Protocols, exposed as fixtures.
+
+Exposed via fixtures rather than importing the classes directly from test
+files: two sibling services each have a `tests/` package, and Python's
+import system only allows one top-level "tests" module — a cross-file
+`from .conftest import X` resolves against whichever "tests" package
+loaded first, breaking the other. Fixtures sidestep that entirely (pytest's
+own discovery mechanism, not a Python import), so the fixtures here are
+named to match the class they return instead of lowercase_with_underscores.
+"""
 
 from __future__ import annotations
 
+import pytest
 from contracts import ChunkRecord, DocumentRecord, DocumentStatus
 
 
-class InMemoryDocumentRepository:
+class _InMemoryDocumentRepository:
     def __init__(self) -> None:
         self._by_id: dict[str, DocumentRecord] = {}
 
@@ -31,7 +38,7 @@ class InMemoryDocumentRepository:
         self._by_id.pop(doc_id, None)
 
 
-class InMemoryChunkRepository:
+class _InMemoryChunkRepository:
     def __init__(self) -> None:
         self._by_doc: dict[str, list[ChunkRecord]] = {}
 
@@ -44,3 +51,13 @@ class InMemoryChunkRepository:
 
     async def delete_by_doc(self, doc_id: str) -> None:
         self._by_doc.pop(doc_id, None)
+
+
+@pytest.fixture
+def InMemoryDocumentRepository() -> type[_InMemoryDocumentRepository]:
+    return _InMemoryDocumentRepository
+
+
+@pytest.fixture
+def InMemoryChunkRepository() -> type[_InMemoryChunkRepository]:
+    return _InMemoryChunkRepository

@@ -13,7 +13,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-from contracts import Chunker, DocumentRecord, DocumentRepository, EmbeddingProvider
+from contracts import (
+    Chunker,
+    DocumentRecord,
+    DocumentRepository,
+    EmbeddingProvider,
+    SparseEmbeddingProvider,
+)
 from contracts.storage import ChunkRepository, VectorStore
 
 from .acl_mapper import resolve_acl_roles
@@ -46,6 +52,7 @@ class IngestionPipeline:
     embedding_provider: EmbeddingProvider
     chunker: Chunker
     auditor: DuplicateAuditor
+    sparse_embedding_provider: SparseEmbeddingProvider | None = None
 
     async def ingest_path(self, root: Path) -> list[IngestOutcome]:
         return [await self.ingest_document(raw) for raw in load_documents(root)]
@@ -73,9 +80,15 @@ class IngestionPipeline:
         await self.chunk_repo.delete_by_doc(doc_id)
         await self.vector_store.delete_by_doc(doc_id)
         if chunks:
-            vectors = await self.embedding_provider.embed([chunk.text for chunk in chunks])
+            chunk_texts = [chunk.text for chunk in chunks]
+            vectors = await self.embedding_provider.embed(chunk_texts)
+            sparse_vectors = (
+                await self.sparse_embedding_provider.embed_documents(chunk_texts)
+                if self.sparse_embedding_provider is not None
+                else None
+            )
             await self.chunk_repo.put_many(chunks)
-            await self.vector_store.upsert(chunks, vectors)
+            await self.vector_store.upsert(chunks, vectors, sparse_vectors)
         await self.document_repo.put(document)
 
         return IngestOutcome(

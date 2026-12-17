@@ -1,18 +1,16 @@
 from datetime import UTC, datetime
 
 import pytest
-from contracts import DocumentRecord
+from contracts import DocumentRecord, DocumentRepository
 from ingestion_governance.auditor import DuplicateAuditor
-
-from .conftest import InMemoryDocumentRepository
 
 
 @pytest.fixture
-def repo() -> InMemoryDocumentRepository:
+def repo(InMemoryDocumentRepository: type[DocumentRepository]) -> DocumentRepository:
     return InMemoryDocumentRepository()
 
 
-async def test_new_document_is_ingested(repo: InMemoryDocumentRepository) -> None:
+async def test_new_document_is_ingested(repo: DocumentRepository) -> None:
     auditor = DuplicateAuditor(repo)
     result = await auditor.audit("doc-1", "hash-a", {"status": "active"})
     assert result.action == "ingest"
@@ -20,7 +18,7 @@ async def test_new_document_is_ingested(repo: InMemoryDocumentRepository) -> Non
     assert "new document" in result.reason
 
 
-async def test_unchanged_hash_is_skipped(repo: InMemoryDocumentRepository) -> None:
+async def test_unchanged_hash_is_skipped(repo: DocumentRepository) -> None:
     await repo.put(
         DocumentRecord(
             doc_id="doc-1",
@@ -36,7 +34,7 @@ async def test_unchanged_hash_is_skipped(repo: InMemoryDocumentRepository) -> No
     assert result.action == "skip"
 
 
-async def test_changed_hash_for_known_doc_is_reingested(repo: InMemoryDocumentRepository) -> None:
+async def test_changed_hash_for_known_doc_is_reingested(repo: DocumentRepository) -> None:
     await repo.put(
         DocumentRecord(
             doc_id="doc-1",
@@ -54,7 +52,7 @@ async def test_changed_hash_for_known_doc_is_reingested(repo: InMemoryDocumentRe
 
 
 async def test_byte_identical_content_under_new_doc_id_is_flagged_duplicate(
-    repo: InMemoryDocumentRepository,
+    repo: DocumentRepository,
 ) -> None:
     await repo.put(
         DocumentRecord(
@@ -74,9 +72,7 @@ async def test_byte_identical_content_under_new_doc_id_is_flagged_duplicate(
     assert result.status == "duplicate"
 
 
-async def test_front_matter_superseded_status_is_respected(
-    repo: InMemoryDocumentRepository,
-) -> None:
+async def test_front_matter_superseded_status_is_respected(repo: DocumentRepository) -> None:
     auditor = DuplicateAuditor(repo)
     result = await auditor.audit(
         "hr--pto_policy_2024_draft",

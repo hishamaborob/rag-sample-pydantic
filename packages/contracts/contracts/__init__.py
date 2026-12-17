@@ -12,8 +12,9 @@ from .models import (
     RetrievalRequest,
     RetrievedChunk,
     Role,
+    SparseVector,
 )
-from .providers import EmbeddingProvider, LLMProvider, Reranker
+from .providers import EmbeddingProvider, LLMProvider, Reranker, SparseEmbeddingProvider
 from .storage import ChunkRepository, DocumentRepository, FeedbackRepository, VectorStore
 
 __all__ = [
@@ -36,5 +37,7 @@ __all__ = [
     "RetrievalRequest",
     "RetrievedChunk",
     "Role",
+    "SparseEmbeddingProvider",
+    "SparseVector",
     "VectorStore",
 ]

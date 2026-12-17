@@ -11,7 +11,7 @@ The point of the project is for the user to *learn* each concept deeply, not jus
 ## Target tech stack (do not substitute without asking)
 
 - **Backend & agents:** Python 3.12+, `uv`, FastAPI, Pydantic v2, PydanticAI (v2 patterns: typed `output_type`, `RunContext` dependency injection, MCP integration).
-- **Local LLM runtime (default):** Ollama at `http://localhost:11434`, accessed only through a swappable `LLMProvider` adapter — never call Ollama directly from business logic.
+- **Local LLM runtime (default):** Ollama at `http://localhost:11434`, accessed only through a swappable adapter — never call Ollama directly from business logic. For agentic flows (query rewriting, generation) the swap point is PydanticAI's own `Model` abstraction (`TestModel` for tests vs. an Ollama-backed `OpenAIChatModel` for real, via Ollama's `/v1` OpenAI-compatible endpoint); `contracts.LLMProvider` remains defined for any future non-agentic direct-generate call site. See `docs/02-phase2-retrieval-mcp-generation.md` §6 for why both exist.
   - Generation: `qwen3:8b` default; `qwen3:4b` on constrained machines; `qwen3:14b` when memory allows.
   - Embeddings: `embeddinggemma` (300M).
   - Reranking: local `sentence-transformers` cross-encoder, default `cross-encoder/ms-marco-MiniLM-L-6-v2` — independently swappable, not coupled to Ollama.
@@ -31,8 +31,8 @@ The point of the project is for the user to *learn* each concept deeply, not jus
 packages/contracts/                    Shared Pydantic v2 models + storage/provider Protocol interfaces
 packages/providers/                    Concrete adapters (Ollama/fastembed embeddings, DynamoDB, Qdrant) — built in Stage 1, ahead of plan, because ingestion needs a real EmbeddingProvider to write vectors
 services/ingestion_governance/         Loader, dedup/stale-version auditor, ACL mapper, hash-diff updater, pluggable chunkers
-services/mcp_retrieval_server/         MCP server: search_knowledge_base, get_document_metadata, list_accessible_collections
-services/rag_api/                      FastAPI + PydanticAI orchestrator, guardrails, caching, tracing, /metrics, /feedback
+services/mcp_retrieval_server/         MCP server: search_knowledge_base, get_document_metadata, list_accessible_collections — hybrid dense+sparse search, query decomposition, reranking
+services/rag_api/                      FastAPI + PydanticAI orchestrator (built Stage 2) — guardrails/caching/tracing/metrics/feedback land Stage 3-4
 services/eval_runner/                  Golden-set runner: Recall@K / MRR + RAG Triad, logs to Langfuse
 apps/web/                              React + TS + Vite UI
 infra/                                 docker-compose.yml (DynamoDB Local, Qdrant, Prometheus, Grafana, optional Langfuse/OTel) + Makefile
@@ -68,9 +68,9 @@ Rules:
 ## Engineering conventions
 
 - **Python:** 3.12+, managed with `uv`. Full type hints everywhere; Pydantic v2 (`model_config`, `field_validator`, not v1-style `Config`/`validator`).
-- **Interfaces first:** Define the `Protocol`/ABC in `packages/contracts/` before the concrete implementation. Services depend on the interface, never on a concrete adapter directly (e.g., `rag_api` depends on `LLMProvider`, not on an Ollama client).
-- **PydanticAI:** use typed `output_type` for structured agent outputs; inject dependencies via `RunContext`, not globals/module-level singletons.
-- **Testing:** `pytest`. Unit tests for pure logic, integration tests behind markers for anything needing Docker services. Core test suite must pass with no Ollama daemon running — mock providers live alongside real ones behind the same interface.
+- **Interfaces first:** Define the `Protocol`/ABC in `packages/contracts/` before the concrete implementation. Services depend on the interface, never on a concrete adapter directly (e.g., `rag_api`'s agent depends on the `RetrievalClient` Protocol, not on `mcp.ClientSession`; `QdrantVectorStore`/DynamoDB adapters are never imported outside `packages/providers` and the one CLI/server module that wires them).
+- **PydanticAI:** use typed `output_type` for structured agent outputs; inject dependencies via `RunContext`, not globals/module-level singletons. Model is swappable per agent: `TestModel()` for deterministic tests, Ollama via `OpenAIChatModel` for real — but `TestModel` invents dummy tool-call arguments rather than reading the prompt, so any code a `TestModel`-backed agent's tool touches must not assume its arguments are meaningful (see `docs/02-...md` §2 for where this bit us).
+- **Testing:** `pytest`, `--import-mode=importlib`. Unit tests for pure logic, integration tests behind the `integration` marker for anything needing Docker services or a real subprocess. Core test suite must pass with no Ollama daemon running — mock/offline providers live alongside real ones behind the same interface. **Do not add `__init__.py` to any `tests/` directory** — multiple services each have one named `tests`, and Python's import system (and pytest's conftest-as-plugin loading) only tolerates one top-level package by that name; a `from .conftest import X` in one service's tests will silently resolve against a *different* service's `tests` package. Instead, put fakes in `conftest.py` and expose them as fixtures (name the fixture like the class it returns, e.g. a fixture literally called `FakeDocumentRepository`, so call sites read the same as a direct import would).
 - **Docs:** one Markdown file per phase in `docs/`, written to teach the concept (not just changelog the diff) — include *why*, not just *what*.
 - **Formatting/lint:** `ruff` (lint + format), type-check with `mypy` or `pyright` before calling a stage done.
 - **Docker:** `infra/docker-compose.yml` is the single source for local services (DynamoDB Local, Qdrant, Prometheus, Grafana, optional Langfuse/OTel collector); `infra/Makefile` wraps common commands.
@@ -80,4 +80,4 @@ Rules:
 
 ## Current status
 
-Stage 0 and Stage 1 complete and verified (see `docs/commits/stage-0.md` and `docs/commits/stage-1.md`). `packages/providers` was introduced in Stage 1, ahead of the original Stage 2 placement, because ingestion needed a real `EmbeddingProvider`/`VectorStore` to write to Qdrant — Stage 2 reuses it rather than rebuilding it. Next action requires explicit user confirmation: **"Ready for Stage 2?"**
+Stage 0, Stage 1, and Stage 2 complete and verified (see `docs/commits/stage-0.md`, `stage-1.md`, `stage-2.md`). `packages/providers` was introduced in Stage 1 (ahead of plan) and extended in Stage 2 with `FastEmbedSparseEmbeddingProvider` and `CrossEncoderReranker`. `contracts.LLMProvider` remains defined but unused — PydanticAI's own `Model` swapping covers the agentic flows instead (see `docs/02-...md` §6). Next action requires explicit user confirmation: **"Ready for Stage 3?"**

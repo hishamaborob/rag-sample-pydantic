@@ -16,6 +16,7 @@ from .models import (
     DocumentStatus,
     FeedbackEvent,
     RetrievedChunk,
+    SparseVector,
 )
 
 
@@ -41,15 +42,27 @@ class ChunkRepository(Protocol):
 
 @runtime_checkable
 class VectorStore(Protocol):
-    """Qdrant-backed dense/sparse index with pre-retrieval ACL filtering."""
+    """Qdrant-backed dense/sparse index with pre-retrieval ACL filtering.
 
-    async def upsert(self, chunks: list[ChunkRecord], vectors: list[list[float]]) -> None: ...
+    `sparse_vectors`/`sparse_vector` are optional on both methods: passing
+    None upserts/searches dense-only (Stage 1 behavior); passing sparse
+    vectors alongside dense ones enables hybrid dense+sparse search with
+    RRF fusion (Stage 2).
+    """
+
+    async def upsert(
+        self,
+        chunks: list[ChunkRecord],
+        dense_vectors: list[list[float]],
+        sparse_vectors: list[SparseVector] | None = None,
+    ) -> None: ...
 
     async def search(
         self,
-        query_vector: list[float],
+        dense_vector: list[float],
         access: AccessContext,
         top_k: int,
+        sparse_vector: SparseVector | None = None,
     ) -> list[RetrievedChunk]: ...
 
     async def delete_by_doc(self, doc_id: str) -> None: ...

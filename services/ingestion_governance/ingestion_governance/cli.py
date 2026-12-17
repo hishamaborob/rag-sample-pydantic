@@ -20,6 +20,7 @@ from providers import (
     DynamoDbChunkRepository,
     DynamoDbDocumentRepository,
     FastEmbedEmbeddingProvider,
+    FastEmbedSparseEmbeddingProvider,
     OllamaEmbeddingProvider,
     QdrantVectorStore,
 )
@@ -68,6 +69,7 @@ def build_pipeline(strategy: str, embedding_provider_name: str) -> IngestionPipe
         embedding_provider=embedding_provider,
         chunker=_CHUNKERS[strategy](),
         auditor=DuplicateAuditor(document_repo),
+        sparse_embedding_provider=FastEmbedSparseEmbeddingProvider(),
     )
 
 

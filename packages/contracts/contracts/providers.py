@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
-from .models import RetrievedChunk
+from .models import RetrievedChunk, SparseVector
 
 
 @runtime_checkable
@@ -41,3 +41,17 @@ class Reranker(Protocol):
     """Cross-encoder (or other) reranker applied after hybrid retrieval."""
 
     def rerank(self, query: str, chunks: list[RetrievedChunk]) -> list[RetrievedChunk]: ...
+
+
+@runtime_checkable
+class SparseEmbeddingProvider(Protocol):
+    """BM25-style sparse vector backend, for hybrid search alongside EmbeddingProvider.
+
+    Document- and query-side embedding are asymmetric for BM25 (document
+    vectors carry term-frequency weights; query vectors are 0/1 term
+    presence), hence the two separate methods rather than one `embed()`.
+    """
+
+    async def embed_documents(self, texts: list[str]) -> list[SparseVector]: ...
+
+    async def embed_query(self, text: str) -> SparseVector: ...

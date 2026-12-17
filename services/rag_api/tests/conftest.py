@@ -1,0 +1,38 @@
+"""Fake RetrievalClient, exposed as a fixture rather than an importable class
+— see services/ingestion_governance/tests/conftest.py for why (sibling
+`tests` packages across services collide on direct cross-file imports)."""
+
+from __future__ import annotations
+
+import pytest
+from contracts import AccessContext, DocumentRecord, RetrievalRequest, RetrievedChunk
+
+
+class _FakeRetrievalClient:
+    def __init__(
+        self,
+        documents: list[DocumentRecord] | None = None,
+        search_results: list[RetrievedChunk] | None = None,
+    ) -> None:
+        self._documents = {document.doc_id: document for document in documents or []}
+        self._search_results = search_results or []
+
+    async def search_knowledge_base(self, request: RetrievalRequest) -> list[RetrievedChunk]:
+        return self._search_results
+
+    async def get_document_metadata(self, doc_id: str) -> DocumentRecord | None:
+        return self._documents.get(doc_id)
+
+    async def list_accessible_collections(self, access: AccessContext) -> list[str]:
+        return sorted(
+            {
+                document.source_path.split("/", 1)[0]
+                for document in self._documents.values()
+                if access.role in document.acl_roles or "public" in document.acl_roles
+            }
+        )
+
+
+@pytest.fixture
+def FakeRetrievalClient() -> type[_FakeRetrievalClient]:
+    return _FakeRetrievalClient
