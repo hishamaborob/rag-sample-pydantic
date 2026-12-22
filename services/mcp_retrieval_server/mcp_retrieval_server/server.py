@@ -39,6 +39,20 @@ def _use_mock() -> bool:
     return os.environ.get("USE_MOCK_LLM", "false").lower() == "true"
 
 
+def _rewrite_model_name() -> str:
+    """Model routing: query decomposition is a much simpler task than answer
+    generation, so it's allowed its own (smaller/faster) model via
+    OLLAMA_REWRITE_MODEL. Defaults to OLLAMA_GENERATION_MODEL — i.e. routing
+    is opt-in — because pointing it at a *different* model only pays off if
+    your Ollama instance has enough memory to keep both models resident;
+    otherwise every request thrashes on a model swap and loses more than the
+    smaller model saves. See docs/03-phase3-eval-guardrails-observability.md
+    for the trade-off.
+    """
+    generation_model = os.environ.get("OLLAMA_GENERATION_MODEL", "qwen3:8b")
+    return os.environ.get("OLLAMA_REWRITE_MODEL", generation_model)
+
+
 def build_tools() -> RetrievalTools:
     dynamo = boto3.resource(
         "dynamodb",
@@ -73,15 +87,15 @@ def build_tools() -> RetrievalTools:
         ),
     )
 
-    model = build_model(
+    rewrite_model = build_model(
         use_mock=_use_mock(),
         base_url=os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434"),
-        model_name=os.environ.get("OLLAMA_GENERATION_MODEL", "qwen3:8b"),
+        model_name=_rewrite_model_name(),
     )
     return RetrievalTools(
         document_repo=document_repo,
         search_engine=search_engine,
-        query_rewrite_agent=build_query_rewrite_agent(model),
+        query_rewrite_agent=build_query_rewrite_agent(rewrite_model),
     )
 
 

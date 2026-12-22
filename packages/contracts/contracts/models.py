@@ -91,8 +91,14 @@ class Citation(BaseModel):
 
 
 class RAGAnswer(BaseModel):
-    """Final structured output of the rag_api orchestrator agent."""
+    """Final structured output of the rag_api orchestrator agent.
 
+    `answer_id` is generated per-request (see `rag_api.agent.answer_question`)
+    so the UI can reference it when submitting `/feedback` for this exact
+    answer.
+    """
+
+    answer_id: str
     answer: str
     citations: list[Citation] = Field(default_factory=list)
     guardrail_flags: list[str] = Field(default_factory=list)

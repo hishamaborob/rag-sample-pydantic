@@ -24,12 +24,14 @@ DOCUMENT = DocumentRecord(
 )
 
 
-def test_query_endpoint_returns_structured_rag_answer(FakeRetrievalClient) -> None:
+def test_query_endpoint_returns_structured_rag_answer(
+    FakeRetrievalClient, FakeFeedbackRepository
+) -> None:
     fake_client = FakeRetrievalClient(
         documents=[DOCUMENT], search_results=[RetrievedChunk(chunk=CHUNK, dense_score=0.9)]
     )
     agent = build_orchestrator_agent(build_model(use_mock=True))
-    app = create_app(agent, fake_client)
+    app = create_app(agent, fake_client, FakeFeedbackRepository())
 
     with TestClient(app) as http_client:
         response = http_client.post(
@@ -39,14 +41,17 @@ def test_query_endpoint_returns_structured_rag_answer(FakeRetrievalClient) -> No
 
     assert response.status_code == 200
     body = response.json()
+    assert body["answer_id"]
     assert body["answer"]
     assert body["citations"][0]["chunk_id"] == "eng-doc-0"
     assert "agent_run_ms" in body["latency_ms"]
+    assert "retrieval_ms" in body["latency_ms"]
+    assert "total_ms" in body["latency_ms"]
 
 
-def test_query_endpoint_rejects_unknown_role(FakeRetrievalClient) -> None:
+def test_query_endpoint_rejects_unknown_role(FakeRetrievalClient, FakeFeedbackRepository) -> None:
     agent = build_orchestrator_agent(build_model(use_mock=True))
-    app = create_app(agent, FakeRetrievalClient())
+    app = create_app(agent, FakeRetrievalClient(), FakeFeedbackRepository())
 
     with TestClient(app) as http_client:
         response = http_client.post(
@@ -54,3 +59,42 @@ def test_query_endpoint_rejects_unknown_role(FakeRetrievalClient) -> None:
         )
 
     assert response.status_code == 422
+
+
+def test_feedback_endpoint_persists_event(FakeRetrievalClient, FakeFeedbackRepository) -> None:
+    agent = build_orchestrator_agent(build_model(use_mock=True))
+    feedback_repo = FakeFeedbackRepository()
+    app = create_app(agent, FakeRetrievalClient(), feedback_repo)
+
+    with TestClient(app) as http_client:
+        response = http_client.post(
+            "/feedback",
+            json={
+                "query": "What VPN error occurs?",
+                "answer_id": "abc123",
+                "helpful": True,
+                "user_id": "u1",
+            },
+        )
+
+    assert response.status_code == 201
+    assert len(feedback_repo.events) == 1
+    assert feedback_repo.events[0].answer_id == "abc123"
+    assert feedback_repo.events[0].helpful is True
+
+
+def test_metrics_endpoint_exposes_prometheus_text(
+    FakeRetrievalClient, FakeFeedbackRepository
+) -> None:
+    agent = build_orchestrator_agent(build_model(use_mock=True))
+    app = create_app(agent, FakeRetrievalClient(), FakeFeedbackRepository())
+
+    with TestClient(app) as http_client:
+        http_client.post(
+            "/query", json={"query": "anything", "user_id": "u1", "role": "engineering"}
+        )
+        response = http_client.get("/metrics")
+
+    assert response.status_code == 200
+    assert "rag_e2e_latency_seconds" in response.text
+    assert "rag_stage_latency_seconds" in response.text

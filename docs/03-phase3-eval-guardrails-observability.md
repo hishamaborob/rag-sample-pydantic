@@ -1,6 +1,6 @@
-# 03 — Phase 3A: Evaluation, Incremental Updates & Guardrails
+# 03 — Phase 3: Evaluation, Guardrails & Observability
 
-Stage 3 builds `services/eval_runner` (golden-set Recall@K/MRR + RAG Triad + optional Langfuse logging), hardens incremental re-indexing (deletes, and a governance gap this stage found and fixed), and adds input/output guardrails to `services/rag_api`. Phase 3B (latency caching, Prometheus/Grafana, `/feedback`) completes this doc in Stage 4.
+Stage 3 (Phase 3A, §1-9) builds `services/eval_runner` (golden-set Recall@K/MRR + RAG Triad + optional Langfuse logging), hardens incremental re-indexing (deletes, and a governance gap this stage found and fixed), and adds input/output guardrails to `services/rag_api`. Stage 4 (Phase 3B, §10-15) adds query-level caching, per-stage latency instrumentation, model routing, a real Prometheus `/metrics` endpoint + Grafana dashboard, and a `/feedback` endpoint.
 
 ## 1. A governance bug this stage found and fixed
 
@@ -181,4 +181,134 @@ uv run mypy packages/contracts/contracts packages/providers/providers \
 uv run pytest -m "not integration" -q                 # fast, no Docker needed
 uv run pytest -m integration -q                       # needs infra/docker-compose.yml running
 ```
-Expect all green. As of Stage 3: **93 tests**, `ruff` clean, `mypy` clean across 48 source files — these numbers will grow in later stages, but shouldn't shrink.
+Expect all green. As of Stage 3: **93 tests**, `ruff` clean, `mypy` clean across 48 source files — these numbers will grow in later stages, but shouldn't shrink. (As of Stage 4: **102 tests**, 51 source files — see §16.7.)
+
+## 10. Latency: what `RAGAnswer.latency_ms` actually measures
+
+Every `/query` response carries a `latency_ms` breakdown: `input_guardrail_ms`, `retrieval_ms`, `generation_ms`, `agent_run_ms`, `output_guardrail_ms`, `citation_build_ms`, `total_ms`. Getting this breakdown out of a single `agent.run()` call takes a small trick, because PydanticAI's tool-calling loop interleaves LLM generation and tool calls inside one opaque call — there's no built-in seam between "the model is thinking" and "the model is waiting on a tool."
+
+The seam this stage adds: `AgentDeps` (`rag_api/agent.py`) gained a `retrieval_ms_total` field, and the `search_knowledge_base` tool wrapper times itself around every call to `ctx.deps.retrieval_client.search_knowledge_base(...)` and accumulates into it. `answer_question` then computes `generation_ms = agent_run_ms - retrieval_ms_total`. This makes `retrieval_ms` an honest, directly-measured number (it's the real wall-clock time of every tool call, summed), and `generation_ms` an **approximation** — whatever's left over, which also absorbs PydanticAI's own loop/parsing overhead, not pure LLM decode time. Good enough to see where the time actually goes; not a substitute for real span-level tracing (which Langfuse tracing, still not wired per-stage as of this stage — see `docs/00-architecture.md` — would give you properly).
+
+**What this looked like on real hardware (CPU-only Ollama, `qwen3:8b`), verified live:** a cold `/query` call for "What error code appears for a VPN handshake failure?" came back in **88.0s total** — `generation_ms` alone was **86.4s** of that. `retrieval_ms` and `citation_build_ms` (both real cross-process MCP calls, no LLM involved) were **7ms** and **1.6s** respectively. The <3s end-to-end target this project names (`docs/00-architecture.md`, `Project_Prompt.md`) is realistic on GPU-backed Ollama inference or a hosted API model — it is **not** achievable against an 8B model decoding on CPU, no matter how aggressively retrieval is cached or optimized, because generation dominates by two orders of magnitude. This is a useful, honest thing to learn from running it yourself rather than taking the target as given.
+
+## 11. Query-level caching (`rag_api/caching.py`)
+
+Given that retrieval is a rounding error next to generation time on this hardware, why cache it at all? Two reasons: it's still real latency (and the dominant cost on faster/GPU-backed Ollama setups, or once a semantic/generation cache is added later), and it's a clean demonstration of the caching *pattern* — a decorator around a Protocol — that generalizes regardless of which stage ends up being the bottleneck on your hardware.
+
+**Design: cache the whole retrieval round trip, not just the embedding call.** `contracts.RetrievalCache` is a two-method Protocol (`get`/`set` on `list[RetrievedChunk]`, keyed by a string); `providers.InMemoryTTLCache` is the one backing implementation (bounded `OrderedDict`, LRU eviction + a monotonic-clock TTL check on every `get`). `rag_api.caching.CachingRetrievalClient` wraps any `RetrievalClient` and satisfies the same Protocol, so it's a drop-in decorator — `main.py` is the only place that knows caching exists; `agent.py`'s tool code calls `search_knowledge_base` exactly the same way whether or not it's wrapped.
+
+A cache hit on `search_knowledge_base` skips the query-rewrite LLM call (itself a real Ollama round trip — see §12), every sub-query embedding call, the Qdrant hybrid search, and the reranker, all in one shot. That's strictly more than an embedding-only cache buys, at the cost of only catching exact (normalized) repeats — a paraphrase of the same question still does the full round trip, which an embedding-only cache wouldn't help with either without real semantic/vector-similarity caching (out of scope here).
+
+The cache key is `f"{role}:{top_k}:{use_hybrid}:{normalized_query}"` — **role is part of the key on purpose**. Two different roles asking the identical question must never share a cache entry, because the ACL-filtered result set for `finance` and `engineering` asking the same words can legitimately differ; baking the role into the key means a cache hit is always ACL-safe by construction, not something that needs a separate check.
+
+Caching lives in `rag_api`, not inside `mcp_retrieval_server` — a deliberate layering choice, not an oversight. `rag_api` is the one process exposing `/metrics` to Prometheus (§13), so putting the cache here means its hit/miss counters land in the same process without any cross-process metrics plumbing. It also means the cache is per-`rag_api`-process, not shared across multiple `rag_api` replicas — acceptable for this project's single-instance local-dev scope; a real multi-replica deployment would swap `InMemoryTTLCache` for a Redis-backed implementation of the same `RetrievalCache` Protocol, which is exactly the seam this design leaves open.
+
+**Verified live**, against real Ollama + Qdrant: the same question asked back-to-back went from `retrieval_ms: 38743` (cache miss — a real query-rewrite LLM call included) to `retrieval_ms: 4.89` (cache hit) on the very next request. `GET /metrics` showed `rag_cache_requests_total{result="miss"} 2` / `{result="hit"} 4` after a short manual test session. `TTL_SECONDS`/`MAX_SIZE` are configurable via `RETRIEVAL_CACHE_TTL_SECONDS`/`RETRIEVAL_CACHE_MAX_SIZE` (`.env.example`), defaulting to 300s / 256 entries.
+
+## 12. Model routing: a separate model for query rewriting
+
+`mcp_retrieval_server`'s query-decomposition agent (`retrieval/query_rewriter.py`, Stage 2) and `rag_api`'s orchestrator agent (generation) had always shared one model, `OLLAMA_GENERATION_MODEL`. Model routing (`server._rewrite_model_name()`) lets the rewrite step use a different, smaller/faster model via `OLLAMA_REWRITE_MODEL` — the idea being that "turn a question into up to 3 sub-queries" is a much simpler task than "write a grounded answer," so it shouldn't need to pay the same per-call cost as generation.
+
+**The default is "no routing"** — `OLLAMA_REWRITE_MODEL` unset falls back to whatever `OLLAMA_GENERATION_MODEL` is, so routing is opt-in. This is a deliberate guard against a real footgun: Ollama keeps a limited number of models resident in memory at once (one, by default, on most local setups). If rewrite and generation request *different* models, every single request forces Ollama to swap which model is loaded — and that swap (seconds, sometimes tens of seconds, to page an 8B+ model's weights in) can cost more than the smaller model saves. Routing only pays off if your Ollama instance has enough memory to keep both models resident simultaneously (`ollama ps` shows what's currently loaded) — otherwise it actively makes things slower.
+
+**There's a second requirement routing has to satisfy, beyond memory residency: the routed model has to reliably produce the structured output the agent demands.** The query-rewrite agent's `output_type=QueryPlan` means every call must come back as schema-valid JSON — PydanticAI handles this by asking the model to call a `final_result` tool with JSON arguments, not by parsing free text, but the model still has to actually emit well-formed JSON for that call.
+
+**Verified live, including a genuine failure.** With routing off (rewrite sharing `qwen3:8b` with generation), a cache-missed query showed `retrieval_ms: 38743` — the query-rewrite call to an 8B model on CPU is itself a ~39s LLM round trip, not the "basically free" step it's often assumed to be. Restarting `rag_api` with `OLLAMA_REWRITE_MODEL=llama3.2:latest` (a smaller, already-pulled model on this machine, picked to probe the memory-residency trade-off) and asking a fresh question instead reproduced the *other* risk: the request failed with a real `500`, and `rag_api`'s log showed `pydantic_ai.exceptions.ValidationError: 1 validation error for QueryPlan — Invalid JSON: expected ',' or ']'` — `llama3.2` emitted malformed JSON for the `final_result` tool call, PydanticAI retried and still failed, and the error propagated all the way to the HTTP response as a `McpToolError`. Reverting to `qwen3:8b` (unsetting `OLLAMA_REWRITE_MODEL`) made the exact same question succeed again immediately. The lesson this adds to the memory-residency one: a routed model isn't just a speed/memory trade-off, it has to be validated against the agent's actual `output_type` contract before you trust it in `OLLAMA_REWRITE_MODEL` — "smaller" and "faster" don't imply "reliably schema-compliant." `qwen3:4b` (same family as the generation default) would be the safer first choice to try for real routing, precisely because it shares its parent's tool-calling behavior.
+
+## 13. Prometheus `/metrics` + Grafana dashboard
+
+`services/rag_api/rag_api/metrics.py` defines five `prometheus_client` collectors, all module-level singletons (registered once at import time, not per-request or per-app — this matters because tests call `create_app()` many times in one process, and re-registering a collector against the global `CollectorRegistry` on every call would crash with a duplicate-timeseries error):
+
+| Metric | Type | Labels | What it answers |
+|---|---|---|---|
+| `rag_e2e_latency_seconds` | Histogram | — | Is `/query` hitting the &lt;3s target? (it isn't, on CPU — see §10) |
+| `rag_stage_latency_seconds` | Histogram | `stage` | Which stage dominates — input guardrail, retrieval, generation, output guardrail, citation build? |
+| `rag_cache_requests_total` | Counter | `result` (`hit`/`miss`) | Is the retrieval cache actually earning its keep? |
+| `rag_guardrail_blocks_total` | Counter | `guardrail` (`input`/`output`) | How often are guardrails actually triggering? |
+| `rag_feedback_total` | Counter | `helpful` (`true`/`false`) | What fraction of answers do users mark helpful? |
+
+`GET /metrics` on `rag_api` (`main.py`) just calls `prometheus_client.generate_latest()` against the default registry — a passive exposition endpoint; all the actual `.observe()`/`.inc()` calls happen inside `answer_question` (agent.py), `CachingRetrievalClient` (caching.py), and the `/feedback` handler (main.py), so metrics stay correct regardless of what calls those functions.
+
+`infra/prometheus/prometheus.yml` already had a `rag_api` scrape job pointed at `host.docker.internal:8001/metrics` since Stage 0 (it just had nothing to scrape until now). `infra/grafana/provisioning/dashboards/json/rag_overview.json` replaces Stage 0's placeholder with five real panels: end-to-end latency p50/p95, per-stage latency p95 by `stage`, retrieval cache hit ratio, guardrail block rate, and feedback acceptance rate — all driving directly off the table above via PromQL. `infra/grafana/provisioning/datasources/datasource.yml` now pins the Prometheus datasource to a fixed `uid: prometheus` so the dashboard JSON can reference it by a stable id instead of Grafana's auto-generated one.
+
+**Verified live**: `curl localhost:9090/api/v1/targets` showed both `prometheus` and `rag_api` scrape jobs `up`; `curl -u admin:admin localhost:3001/api/dashboards/uid/rag-overview` returned the dashboard with all five real panel titles; querying one panel's exact PromQL through Grafana's own datasource proxy (`/api/datasources/proxy/uid/prometheus/api/v1/query`) returned a real, non-empty value (`0.5` cache hit ratio) after a short manual test session. Grafana is reachable at **http://localhost:3001** — `admin`/`admin` (from `GF_SECURITY_ADMIN_PASSWORD` in `infra/docker-compose.yml`), or no login at all, since `GF_AUTH_ANONYMOUS_ENABLED` grants anonymous Viewer access.
+
+## 14. The `/feedback` endpoint
+
+`POST /feedback` takes `{query, answer_id, helpful, user_id}` and persists a `FeedbackEvent` (`feedback_id`/`timestamp` generated server-side) via `providers.DynamoDbFeedbackRepository` into the `feedback_events` DynamoDB table (already provisioned by `infra/dynamodb/bootstrap_tables.py` since Stage 0, ahead of when it was needed — same pattern as `packages/providers` absorbing adapters early). `answer_id` is what links a feedback submission back to a specific prior answer: `RAGAnswer` gained an `answer_id` field (a `uuid4` generated once per `answer_question` call), so a UI can hold onto it from the `/query` response and send it back with the user's Yes/No click. Every successful submission also increments `rag_feedback_total{helpful=...}` (§13).
+
+**Verified live**: submitting feedback for a real answer returned `{"feedback_id": "..."}` with `201`, and `aws dynamodb scan --table-name feedback_events --endpoint-url http://localhost:8000` showed the exact event — `answer_id`, `query`, `helpful: true`, `user_id`, and a server-set `timestamp` — immediately after.
+
+## 15. Design decisions worth calling out (Phase 3B)
+
+- **Caching wraps `RetrievalClient` in `rag_api`, not inside `mcp_retrieval_server`.** Covered in detail in §11 — the short version is metrics locality (`rag_api` is the one process with `/metrics`) plus the fact that a query-level cache subsumes an embedding-level one for the dominant case (exact repeat questions).
+- **`generation_ms` is a derived approximation, not a direct measurement** (§10) — the only thing directly timed is total `agent_run_ms` and the sum of tool-call time; real per-stage tracing (query rewrite vs. generation vs. reranking, each as its own span) would need actual Langfuse/OTel instrumentation inside the agent's model-request hooks, which remains future work (`docs/00-architecture.md`'s tracing section is still unfilled, same as Stage 3 left it).
+- **Model routing defaults to doing nothing** (§12) — an explicit choice to make the feature safe-by-default rather than a drive-by latency win that quietly makes things worse on memory-constrained setups.
+- **`RAGAnswer.answer_id` is a plain field set by the caller (`answer_question`), not a Pydantic `default_factory`** — consistent with how `FeedbackEvent.feedback_id` already worked (Stage 3): ID generation is business logic the call site owns, not a model-level concern.
+
+## 16. Verifying Phase 3B end-to-end
+
+Continues from §9 — infra should already be up and the corpus ingested.
+
+### 16.1 Start `rag_api` and confirm Prometheus/Grafana pick it up
+
+```bash
+uv run rag-api   # in its own terminal; spawns mcp_retrieval_server itself
+```
+```bash
+curl -s localhost:9090/api/v1/targets | python3 -c "
+import json,sys
+for t in json.load(sys.stdin)['data']['activeTargets']:
+    print(t['labels'].get('job'), t['health'])
+"
+```
+Expect both `prometheus up` and `rag_api up` within one scrape interval (15s) of `rag_api` starting.
+
+### 16.2 Exercise the cache
+
+```bash
+Q='{"query":"What error code appears for a VPN handshake failure?","user_id":"u1","role":"engineering"}'
+curl -s -X POST localhost:8001/query -H 'content-type: application/json' -d "$Q" | python3 -c "import json,sys; print(json.load(sys.stdin)['latency_ms'])"
+curl -s -X POST localhost:8001/query -H 'content-type: application/json' -d "$Q" | python3 -c "import json,sys; print(json.load(sys.stdin)['latency_ms'])"
+```
+Expect the second call's `retrieval_ms` to be dramatically smaller than the first (milliseconds vs. however long a real query-rewrite + hybrid search + rerank round trip takes on your hardware) — that's the cache hit from §11.
+
+### 16.3 Submit feedback
+
+```bash
+ANSWER_ID=$(curl -s -X POST localhost:8001/query -H 'content-type: application/json' -d "$Q" | python3 -c "import json,sys; print(json.load(sys.stdin)['answer_id'])")
+curl -s -X POST localhost:8001/feedback -H 'content-type: application/json' \
+  -d "{\"query\":\"What error code appears for a VPN handshake failure?\",\"answer_id\":\"$ANSWER_ID\",\"helpful\":true,\"user_id\":\"u1\"}"
+```
+Expect `{"feedback_id":"..."}` with a `201`, and `aws dynamodb scan --table-name feedback_events --endpoint-url http://localhost:8000` to show it.
+
+### 16.4 Check `/metrics` directly
+
+```bash
+curl -s localhost:8001/metrics | grep '^rag_' | grep -v '^#'
+```
+Expect non-zero `rag_cache_requests_total{result="hit"}`/`{result="miss"}`, `rag_e2e_latency_seconds_count`, per-`stage` buckets under `rag_stage_latency_seconds`, and `rag_feedback_total{helpful="true"}` after §16.2-16.3.
+
+### 16.5 Open the Grafana dashboard
+
+Visit **http://localhost:3001** (no login needed — anonymous Viewer is enabled; or `admin`/`admin`), find "RAG Sample — Overview," and confirm all five panels render data rather than "No data" — generate a few more `/query` calls first if a panel looks empty (some use a 5m/1h window).
+
+### 16.6 Try model routing (and see why it defaults to off)
+
+```bash
+# stop the rag_api from 16.1 first
+OLLAMA_REWRITE_MODEL=llama3.2:latest uv run rag-api   # or any smaller model you have pulled
+```
+Ask a **previously-unasked** question (anything cached from §16.2 will hide the effect). Two outcomes are both "expected" here, not a bug either way: if your chosen model reliably emits valid structured JSON, `retrieval_ms` drops once both models are resident (check with `ollama ps`); if it doesn't (verified live with `llama3.2:latest` — see §12), the request fails outright with a `500` and a `pydantic_ai.exceptions.ValidationError` for `QueryPlan` in the log. Unset `OLLAMA_REWRITE_MODEL` (or point it at a same-family smaller model like `qwen3:4b`) to go back to a working state.
+
+### 16.7 Run the automated test suite (Stage 4 additions)
+
+```bash
+uv run ruff check .
+uv run mypy packages/contracts/contracts packages/providers/providers \
+  services/ingestion_governance/ingestion_governance services/mcp_retrieval_server/mcp_retrieval_server \
+  services/rag_api/rag_api services/eval_runner/eval_runner
+uv run pytest -m "not integration" -q
+uv run pytest -m integration -q
+```
+Expect all green: **102 tests** total (94 no-daemon + 8 integration, up from Stage 3's 93), `ruff`/`mypy` clean across **51 source files**. New test files: `services/rag_api/tests/test_caching.py` (`InMemoryTTLCache` + `CachingRetrievalClient`), `services/mcp_retrieval_server/tests/test_model_routing.py` (`_rewrite_model_name` defaulting/override behavior), plus new assertions in `test_api.py` for `/feedback` and `/metrics`.

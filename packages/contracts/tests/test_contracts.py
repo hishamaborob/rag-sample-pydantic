@@ -60,6 +60,7 @@ def test_rag_answer_defaults_and_citations() -> None:
     )
     retrieved = RetrievedChunk(chunk=chunk, dense_score=0.82, sparse_score=1.4)
     answer = RAGAnswer(
+        answer_id="a1",
         answer="See POL-FIN-409.",
         citations=[
             Citation(

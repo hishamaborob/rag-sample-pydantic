@@ -6,8 +6,8 @@ scrape_configs:
     static_configs:
       - targets: ["localhost:9090"]
 
-  # Goes green once services/rag_api exposes /metrics (Stage 4). Until then
-  # this target is expected to show as "down" in Prometheus — harmless.
+  # services/rag_api exposes /metrics as of Stage 4. Target shows "down" in
+  # Prometheus until `uv run rag-api` is actually running on the host.
   - job_name: rag_api
     metrics_path: /metrics
     static_configs:

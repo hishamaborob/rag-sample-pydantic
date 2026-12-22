@@ -2,7 +2,9 @@ from datetime import UTC, datetime
 
 from contracts import AccessContext, ChunkRecord, DocumentRecord, RetrievedChunk
 from providers import build_pydantic_ai_model as build_model
-from rag_api.agent import answer_question, build_orchestrator_agent
+from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
+from rag_api.agent import GENERATION_FAILED_FLAG, answer_question, build_orchestrator_agent
 
 ACCESS = AccessContext(user_id="u1", role="engineering")
 
@@ -102,3 +104,29 @@ async def test_output_guardrail_strips_chunk_outside_callers_role(FakeRetrievalC
 
     assert "citation_acl_violation_stripped" in answer.guardrail_flags
     assert all(c.chunk_id != "leaked-0" for c in answer.citations)
+
+
+async def test_answer_question_degrades_gracefully_on_schema_violating_output(
+    FakeRetrievalClient,
+) -> None:
+    """Reproduces a real failure seen against qwen3:8b: the model answered
+    with a JSON object shaped like {"error": "..."} instead of the required
+    {"answer": "..."}, which PydanticAI's output validation never accepted
+    even after retries — previously an unhandled 500, now a graceful,
+    flagged fallback answer."""
+
+    def _always_schema_invalid(
+        messages: list[ModelMessage], agent_info: AgentInfo
+    ) -> ModelResponse:
+        content = '{"error": "I do not have that information."}'
+        return ModelResponse(parts=[TextPart(content=content)])
+
+    client = FakeRetrievalClient(documents=[DOCUMENT], search_results=[])
+    agent = build_orchestrator_agent(FunctionModel(_always_schema_invalid))
+
+    answer = await answer_question(agent, "anything", ACCESS, client)
+
+    assert answer.guardrail_flags == [GENERATION_FAILED_FLAG]
+    assert answer.answer
+    assert answer.citations == []
+    assert "total_ms" in answer.latency_ms

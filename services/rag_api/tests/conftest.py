@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import pytest
-from contracts import AccessContext, DocumentRecord, RetrievalRequest, RetrievedChunk
+from contracts import AccessContext, DocumentRecord, FeedbackEvent, RetrievalRequest, RetrievedChunk
 
 
 class _FakeRetrievalClient:
@@ -38,3 +38,16 @@ class _FakeRetrievalClient:
 @pytest.fixture
 def FakeRetrievalClient() -> type[_FakeRetrievalClient]:
     return _FakeRetrievalClient
+
+
+class _FakeFeedbackRepository:
+    def __init__(self) -> None:
+        self.events: list[FeedbackEvent] = []
+
+    async def put(self, event: FeedbackEvent) -> None:
+        self.events.append(event)
+
+
+@pytest.fixture
+def FakeFeedbackRepository() -> type[_FakeFeedbackRepository]:
+    return _FakeFeedbackRepository

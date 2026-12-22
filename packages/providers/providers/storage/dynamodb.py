@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 from contracts import DocumentRecord, DocumentStatus
-from contracts.models import ChunkRecord
+from contracts.models import ChunkRecord, FeedbackEvent
 
 
 class DynamoDbDocumentRepository:
@@ -76,3 +76,11 @@ class DynamoDbChunkRepository:
         with self._table.batch_writer() as batch:
             for chunk in existing:
                 batch.delete_item(Key={"chunk_id": chunk.chunk_id})
+
+
+class DynamoDbFeedbackRepository:
+    def __init__(self, table: Any) -> None:
+        self._table = table
+
+    async def put(self, event: FeedbackEvent) -> None:
+        self._table.put_item(Item=event.model_dump(mode="json"))

@@ -12,6 +12,7 @@ This keeps citations trustworthy even if the model's wording drifts.
 from __future__ import annotations
 
 import time
+import uuid
 from dataclasses import dataclass, field
 
 from contracts import (
@@ -23,21 +24,37 @@ from contracts import (
     RetrievedChunk,
 )
 from pydantic import BaseModel
-from pydantic_ai import Agent, RunContext
+from pydantic_ai import Agent, RunContext, UnexpectedModelBehavior
 from pydantic_ai.models import Model
 
 from .guardrails.input_guardrails import check_prompt_injection
 from .guardrails.output_guardrails import filter_acl_violations
+from .metrics import (
+    E2E_LATENCY_SECONDS,
+    GENERATION_FAILURES_TOTAL,
+    GUARDRAIL_BLOCKS_TOTAL,
+    STAGE_LATENCY_SECONDS,
+)
 
 MAX_CITATIONS = 5
 RETRIEVAL_TOP_K = 5
+# Not a security guardrail like the input/output ones — an outcome flag for
+# when the model's final response never validated against AgentAnswer even
+# after PydanticAI's retries, so answer_question degrades to a canned
+# fallback instead of letting the request crash with a 500 (see
+# answer_question's except UnexpectedModelBehavior clause).
+GENERATION_FAILED_FLAG = "generation_validation_failed"
 
 _SYSTEM_PROMPT = (
     "You are AcmeCorp's internal knowledge assistant. Always call the "
     "search_knowledge_base tool at least once before answering — never "
     "answer from memory. Answer only using the retrieved passages; if "
     "nothing relevant comes back, say plainly that you don't have that "
-    "information rather than guessing."
+    "information rather than guessing. Your response must always be a JSON "
+    "object with exactly one field named 'answer' holding your reply as a "
+    "string — including when you don't have the information, in which case "
+    "set 'answer' to a plain sentence saying so. Never respond with any "
+    "other field name (for example, never use an 'error' field)."
 )
 
 
@@ -50,18 +67,32 @@ class AgentDeps:
     access: AccessContext
     retrieval_client: RetrievalClient
     retrieved_chunks: list[RetrievedChunk] = field(default_factory=list)
+    # Accumulated across every search_knowledge_base tool call the agent
+    # makes during one agent.run() — lets answer_question isolate "time
+    # spent retrieving" from "time spent generating" despite both happening
+    # inside the single agent.run() black box (see answer_question).
+    retrieval_ms_total: float = 0.0
 
 
 def build_orchestrator_agent(model: Model) -> Agent[AgentDeps, AgentAnswer]:
     agent: Agent[AgentDeps, AgentAnswer] = Agent(
-        model, deps_type=AgentDeps, output_type=AgentAnswer, system_prompt=_SYSTEM_PROMPT
+        model,
+        deps_type=AgentDeps,
+        output_type=AgentAnswer,
+        system_prompt=_SYSTEM_PROMPT,
+        # Default is 1 retry; a real model occasionally needs a second nudge
+        # (see the except UnexpectedModelBehavior clause below for what
+        # happens if it still doesn't comply after that).
+        retries={"output": 2},
     )
 
     @agent.tool
     async def search_knowledge_base(ctx: RunContext[AgentDeps], query: str) -> str:
         """Search the internal AcmeCorp knowledge base for passages relevant to `query`."""
         request = RetrievalRequest(query=query, access=ctx.deps.access, top_k=RETRIEVAL_TOP_K)
+        start = time.perf_counter()
         results = await ctx.deps.retrieval_client.search_knowledge_base(request)
+        ctx.deps.retrieval_ms_total += (time.perf_counter() - start) * 1000
         ctx.deps.retrieved_chunks.extend(results)
         if not results:
             return "No relevant passages found."
@@ -98,38 +129,119 @@ async def _build_citations(
     return citations
 
 
+def _observe_stage(stage: str, elapsed_ms: float) -> None:
+    STAGE_LATENCY_SECONDS.labels(stage=stage).observe(elapsed_ms / 1000)
+
+
 async def answer_question(
     agent: Agent[AgentDeps, AgentAnswer],
     query: str,
     access: AccessContext,
     retrieval_client: RetrievalClient,
 ) -> RAGAnswer:
+    answer_id = uuid.uuid4().hex
+    total_start = time.perf_counter()
+
+    input_guardrail_start = time.perf_counter()
     injection_flag = check_prompt_injection(query)
+    input_guardrail_ms = (time.perf_counter() - input_guardrail_start) * 1000
     if injection_flag is not None:
         # Short-circuits before the agent/LLM is ever invoked — the point
         # of an input guardrail is to keep the suspect text away from the
         # model entirely, not just flag it after the fact.
+        GUARDRAIL_BLOCKS_TOTAL.labels(guardrail="input").inc()
+        total_ms = (time.perf_counter() - total_start) * 1000
+        _observe_stage("input_guardrail", input_guardrail_ms)
+        E2E_LATENCY_SECONDS.observe(total_ms / 1000)
         return RAGAnswer(
+            answer_id=answer_id,
             answer="I can't process that request.",
             citations=[],
             guardrail_flags=[injection_flag],
+            latency_ms={
+                "input_guardrail_ms": round(input_guardrail_ms, 2),
+                "total_ms": round(total_ms, 2),
+            },
         )
 
     deps = AgentDeps(access=access, retrieval_client=retrieval_client)
 
-    start = time.perf_counter()
-    result = await agent.run(query, deps=deps)
-    elapsed_ms = (time.perf_counter() - start) * 1000
+    agent_start = time.perf_counter()
+    try:
+        result = await agent.run(query, deps=deps)
+    except UnexpectedModelBehavior:
+        # The model's final response never validated against AgentAnswer
+        # even after the extra retry budget above — e.g. a real qwen3:8b
+        # response shaped like {"error": "..."} instead of {"answer": "..."}
+        # when it couldn't find relevant information. Degrade to a canned
+        # answer rather than letting this surface as an unhandled 500 to
+        # the caller (and to services/eval_runner, which would otherwise
+        # record it as a generation_error rather than a scored, if weak,
+        # answer).
+        agent_run_ms = (time.perf_counter() - agent_start) * 1000
+        total_ms = (time.perf_counter() - total_start) * 1000
+        GENERATION_FAILURES_TOTAL.inc()
+        _observe_stage("input_guardrail", input_guardrail_ms)
+        _observe_stage("retrieval", deps.retrieval_ms_total)
+        E2E_LATENCY_SECONDS.observe(total_ms / 1000)
+        return RAGAnswer(
+            answer_id=answer_id,
+            answer=(
+                "I wasn't able to generate a well-formed answer for that question. "
+                "Please try rephrasing it."
+            ),
+            citations=[],
+            guardrail_flags=[GENERATION_FAILED_FLAG],
+            latency_ms={
+                "input_guardrail_ms": round(input_guardrail_ms, 2),
+                "retrieval_ms": round(deps.retrieval_ms_total, 2),
+                "agent_run_ms": round(agent_run_ms, 2),
+                "total_ms": round(total_ms, 2),
+            },
+        )
+    agent_run_ms = (time.perf_counter() - agent_start) * 1000
 
+    # The agent's tool-calling loop interleaves LLM generation and retrieval
+    # tool calls inside one opaque agent.run() — retrieval_ms_total is the
+    # only piece we can isolate directly (summed across every tool call);
+    # generation_ms is what's left over, so it's an approximation that also
+    # includes PydanticAI's own loop/parsing overhead, not pure LLM time.
+    retrieval_ms = deps.retrieval_ms_total
+    generation_ms = max(agent_run_ms - retrieval_ms, 0.0)
+
+    output_guardrail_start = time.perf_counter()
     guardrail_flags: list[str] = []
     safe_chunks, acl_flag = filter_acl_violations(access, deps.retrieved_chunks)
+    output_guardrail_ms = (time.perf_counter() - output_guardrail_start) * 1000
     if acl_flag is not None:
         guardrail_flags.append(acl_flag)
+        GUARDRAIL_BLOCKS_TOTAL.labels(guardrail="output").inc()
 
+    citation_start = time.perf_counter()
     citations = await _build_citations(retrieval_client, safe_chunks)
+    citation_build_ms = (time.perf_counter() - citation_start) * 1000
+
+    total_ms = (time.perf_counter() - total_start) * 1000
+
+    _observe_stage("input_guardrail", input_guardrail_ms)
+    _observe_stage("retrieval", retrieval_ms)
+    _observe_stage("generation", generation_ms)
+    _observe_stage("output_guardrail", output_guardrail_ms)
+    _observe_stage("citation_build", citation_build_ms)
+    E2E_LATENCY_SECONDS.observe(total_ms / 1000)
+
     return RAGAnswer(
+        answer_id=answer_id,
         answer=result.output.answer,
         citations=citations,
         guardrail_flags=guardrail_flags,
-        latency_ms={"agent_run_ms": round(elapsed_ms, 2)},
+        latency_ms={
+            "input_guardrail_ms": round(input_guardrail_ms, 2),
+            "retrieval_ms": round(retrieval_ms, 2),
+            "generation_ms": round(generation_ms, 2),
+            "agent_run_ms": round(agent_run_ms, 2),
+            "output_guardrail_ms": round(output_guardrail_ms, 2),
+            "citation_build_ms": round(citation_build_ms, 2),
+            "total_ms": round(total_ms, 2),
+        },
     )
