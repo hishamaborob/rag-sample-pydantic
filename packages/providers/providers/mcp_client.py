@@ -1,9 +1,11 @@
-"""The only module allowed to import the `mcp` client primitives directly.
+"""Concrete RetrievalClient — the only module allowed to import the `mcp`
+client primitives directly.
 
-`agent.py` depends on the `RetrievalClient` Protocol below, never on
-`mcp.ClientSession` — this is the Tool Boundary from docs/00-architecture.md
-§5: the orchestrator agent talks to storage only through MCP tool calls,
-never by importing Qdrant/DynamoDB adapters itself.
+Both services/rag_api and services/eval_runner depend on the
+`contracts.RetrievalClient` Protocol, never on `mcp.ClientSession` directly
+— this is the Tool Boundary from docs/00-architecture.md §6: callers talk
+to storage only through MCP tool calls, never by importing Qdrant/DynamoDB
+adapters themselves.
 """
 
 from __future__ import annotations
@@ -11,7 +13,7 @@ from __future__ import annotations
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any, Protocol, runtime_checkable
+from typing import Any
 
 from contracts import AccessContext, DocumentRecord, RetrievalRequest, RetrievedChunk
 from mcp import ClientSession
@@ -30,18 +32,12 @@ class McpToolError(RuntimeError):
 
 def _unwrap(tool_name: str, result: CallToolResult) -> Any:
     if result.is_error or result.structured_content is None:
-        message = "; ".join(
-            part.text for part in result.content if hasattr(part, "text")
-        ) or "no error detail returned"
+        message = (
+            "; ".join(part.text for part in result.content if hasattr(part, "text"))
+            or "no error detail returned"
+        )
         raise McpToolError(f"MCP tool '{tool_name}' failed: {message}")
     return result.structured_content["result"]
-
-
-@runtime_checkable
-class RetrievalClient(Protocol):
-    async def search_knowledge_base(self, request: RetrievalRequest) -> list[RetrievedChunk]: ...
-    async def get_document_metadata(self, doc_id: str) -> DocumentRecord | None: ...
-    async def list_accessible_collections(self, access: AccessContext) -> list[str]: ...
 
 
 class McpRetrievalClient:

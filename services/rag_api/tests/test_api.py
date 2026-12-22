@@ -2,7 +2,8 @@ from datetime import UTC, datetime
 
 from contracts import ChunkRecord, DocumentRecord, RetrievedChunk
 from fastapi.testclient import TestClient
-from rag_api.agent import build_model, build_orchestrator_agent
+from providers import build_pydantic_ai_model as build_model
+from rag_api.agent import build_orchestrator_agent
 from rag_api.main import create_app
 
 CHUNK = ChunkRecord(

@@ -16,8 +16,10 @@ class _FakeRetrievalClient:
     ) -> None:
         self._documents = {document.doc_id: document for document in documents or []}
         self._search_results = search_results or []
+        self.search_call_count = 0
 
     async def search_knowledge_base(self, request: RetrievalRequest) -> list[RetrievedChunk]:
+        self.search_call_count += 1
         return self._search_results
 
     async def get_document_metadata(self, doc_id: str) -> DocumentRecord | None:

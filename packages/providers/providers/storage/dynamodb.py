@@ -44,6 +44,10 @@ class DynamoDbDocumentRepository:
         )
         return [DocumentRecord.model_validate(item) for item in response.get("Items", [])]
 
+    async def list_all(self) -> list[DocumentRecord]:
+        response = self._table.scan()
+        return [DocumentRecord.model_validate(item) for item in response.get("Items", [])]
+
     async def delete(self, doc_id: str) -> None:
         self._table.delete_item(Key={"doc_id": doc_id})
 

@@ -11,6 +11,7 @@ resolution-markers = [
 
 [manifest]
 members = [
+    "eval-runner",
     "ingestion-governance",
     "mcp-retrieval-server",
     "rag-api",
@@ -566,6 +567,23 @@ nvrtc = [
 ]
 nvtx = [
     { name = "nvidia-nvtx", marker = "platform_machine == 'aarch64' or platform_machine == 'x86_64'" },
+]
+
+[[package]]
+name = "eval-runner"
+version = "0.1.0"
+source = { editable = "services/eval_runner" }
+dependencies = [
+    { name = "httpx" },
+    { name = "rag-contracts" },
+    { name = "rag-providers" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.27" },
+    { name = "rag-contracts", editable = "packages/contracts" },
+    { name = "rag-providers", editable = "packages/providers" },
 ]
 
 [[package]]
@@ -2540,7 +2558,6 @@ version = "0.1.0"
 source = { editable = "services/rag_api" }
 dependencies = [
     { name = "fastapi" },
-    { name = "mcp" },
     { name = "pydantic-ai-slim", extra = ["openai"] },
     { name = "rag-contracts" },
     { name = "rag-providers" },
@@ -2550,7 +2567,6 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
-    { name = "mcp", specifier = ">=1.2" },
     { name = "pydantic-ai-slim", extras = ["openai"], specifier = ">=0.0.30" },
     { name = "rag-contracts", editable = "packages/contracts" },
     { name = "rag-providers", editable = "packages/providers" },
@@ -2576,6 +2592,8 @@ dependencies = [
     { name = "boto3" },
     { name = "fastembed" },
     { name = "httpx" },
+    { name = "mcp" },
+    { name = "pydantic-ai-slim", extra = ["openai"] },
     { name = "qdrant-client" },
     { name = "rag-contracts" },
     { name = "sentence-transformers" },
@@ -2586,6 +2604,8 @@ requires-dist = [
     { name = "boto3", specifier = ">=1.35" },
     { name = "fastembed", specifier = ">=0.4" },
     { name = "httpx", specifier = ">=0.27" },
+    { name = "mcp", specifier = ">=1.2" },
+    { name = "pydantic-ai-slim", extras = ["openai"], specifier = ">=0.0.30" },
     { name = "qdrant-client", specifier = ">=1.12,<1.13" },
     { name = "rag-contracts", editable = "packages/contracts" },
     { name = "sentence-transformers", specifier = ">=3.0" },
@@ -2596,6 +2616,7 @@ name = "rag-sample"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
+    { name = "eval-runner" },
     { name = "ingestion-governance" },
     { name = "mcp-retrieval-server" },
     { name = "rag-api" },
@@ -2619,6 +2640,7 @@ infra = [
 
 [package.metadata]
 requires-dist = [
+    { name = "eval-runner", editable = "services/eval_runner" },
     { name = "ingestion-governance", editable = "services/ingestion_governance" },
     { name = "mcp-retrieval-server", editable = "services/mcp_retrieval_server" },
     { name = "rag-api", editable = "services/rag_api" },

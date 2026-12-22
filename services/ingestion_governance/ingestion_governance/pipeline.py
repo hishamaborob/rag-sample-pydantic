@@ -15,6 +15,7 @@ from typing import Literal
 
 from contracts import (
     Chunker,
+    ChunkRecord,
     DocumentRecord,
     DocumentRepository,
     EmbeddingProvider,
@@ -27,7 +28,7 @@ from .auditor import DuplicateAuditor
 from .hashing import compute_content_hash
 from .loader import RawDocument, load_documents
 
-IngestAction = Literal["ingest", "skip"]
+IngestAction = Literal["ingest", "skip", "prune"]
 
 
 @dataclass(frozen=True)
@@ -55,7 +56,10 @@ class IngestionPipeline:
     sparse_embedding_provider: SparseEmbeddingProvider | None = None
 
     async def ingest_path(self, root: Path) -> list[IngestOutcome]:
-        return [await self.ingest_document(raw) for raw in load_documents(root)]
+        raw_documents = load_documents(root)
+        outcomes = [await self.ingest_document(raw) for raw in raw_documents]
+        outcomes.extend(await self.prune_deleted(raw_documents))
+        return outcomes
 
     async def ingest_document(self, raw: RawDocument) -> IngestOutcome:
         content_hash = compute_content_hash(raw.raw_bytes)
@@ -76,21 +80,56 @@ class IngestionPipeline:
             updated_at=datetime.now(UTC),
         )
 
-        chunks = self.chunker.chunk(document, raw.body)
+        # Clear whatever was indexed before unconditionally — covers both a
+        # content change and a status transition (e.g. active -> superseded).
         await self.chunk_repo.delete_by_doc(doc_id)
         await self.vector_store.delete_by_doc(doc_id)
-        if chunks:
-            chunk_texts = [chunk.text for chunk in chunks]
-            vectors = await self.embedding_provider.embed(chunk_texts)
-            sparse_vectors = (
-                await self.sparse_embedding_provider.embed_documents(chunk_texts)
-                if self.sparse_embedding_provider is not None
-                else None
-            )
-            await self.chunk_repo.put_many(chunks)
-            await self.vector_store.upsert(chunks, vectors, sparse_vectors)
+
+        chunks: list[ChunkRecord] = []
+        if document.status == "active":
+            chunks = self.chunker.chunk(document, raw.body)
+            if chunks:
+                chunk_texts = [chunk.text for chunk in chunks]
+                vectors = await self.embedding_provider.embed(chunk_texts)
+                sparse_vectors = (
+                    await self.sparse_embedding_provider.embed_documents(chunk_texts)
+                    if self.sparse_embedding_provider is not None
+                    else None
+                )
+                await self.chunk_repo.put_many(chunks)
+                await self.vector_store.upsert(chunks, vectors, sparse_vectors)
+        # Non-active documents (superseded/duplicate) are still tracked in
+        # DynamoDB — get_document_metadata can still explain what superseded
+        # them — but are never searchable: that's the whole point of
+        # flagging them in the first place (docs/01-phase1-data-governance.md).
+
         await self.document_repo.put(document)
 
         return IngestOutcome(
             doc_id=doc_id, action="ingest", reason=audit.reason, chunk_count=len(chunks)
         )
+
+    async def prune_deleted(self, raw_documents: list[RawDocument]) -> list[IngestOutcome]:
+        """Removes documents (and their chunks/vectors) whose source file no
+        longer exists on disk — the "deletes" half of incremental re-indexing;
+        `ingest_document` already handles the "updates" half via hash-diff."""
+        current_doc_ids = {
+            raw.front_matter.get("doc_id") or document_id_for(raw.relative_path)
+            for raw in raw_documents
+        }
+        outcomes = []
+        for document in await self.document_repo.list_all():
+            if document.doc_id in current_doc_ids:
+                continue
+            await self.chunk_repo.delete_by_doc(document.doc_id)
+            await self.vector_store.delete_by_doc(document.doc_id)
+            await self.document_repo.delete(document.doc_id)
+            outcomes.append(
+                IngestOutcome(
+                    doc_id=document.doc_id,
+                    action="prune",
+                    reason="source file no longer present on disk",
+                    chunk_count=0,
+                )
+            )
+        return outcomes

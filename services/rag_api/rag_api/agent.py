@@ -11,24 +11,24 @@ This keeps citations trustworthy even if the model's wording drifts.
 
 from __future__ import annotations
 
-import os
 import time
 from dataclasses import dataclass, field
 
-from contracts import AccessContext, Citation, RAGAnswer, RetrievalRequest, RetrievedChunk
+from contracts import (
+    AccessContext,
+    Citation,
+    RAGAnswer,
+    RetrievalClient,
+    RetrievalRequest,
+    RetrievedChunk,
+)
 from pydantic import BaseModel
 from pydantic_ai import Agent, RunContext
 from pydantic_ai.models import Model
-from pydantic_ai.models.openai import OpenAIChatModel
-from pydantic_ai.models.test import TestModel
-from pydantic_ai.providers.openai import OpenAIProvider
 
-from .mcp_client import RetrievalClient
+from .guardrails.input_guardrails import check_prompt_injection
+from .guardrails.output_guardrails import filter_acl_violations
 
-os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
-
-DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434"
-DEFAULT_OLLAMA_MODEL = "qwen3:8b"
 MAX_CITATIONS = 5
 RETRIEVAL_TOP_K = 5
 
@@ -50,19 +50,6 @@ class AgentDeps:
     access: AccessContext
     retrieval_client: RetrievalClient
     retrieved_chunks: list[RetrievedChunk] = field(default_factory=list)
-
-
-def build_model(
-    *,
-    use_mock: bool = True,
-    base_url: str = DEFAULT_OLLAMA_BASE_URL,
-    model_name: str = DEFAULT_OLLAMA_MODEL,
-) -> Model:
-    if use_mock:
-        return TestModel()
-    return OpenAIChatModel(
-        model_name, provider=OpenAIProvider(base_url=f"{base_url}/v1", api_key="ollama")
-    )
 
 
 def build_orchestrator_agent(model: Model) -> Agent[AgentDeps, AgentAnswer]:
@@ -117,15 +104,32 @@ async def answer_question(
     access: AccessContext,
     retrieval_client: RetrievalClient,
 ) -> RAGAnswer:
+    injection_flag = check_prompt_injection(query)
+    if injection_flag is not None:
+        # Short-circuits before the agent/LLM is ever invoked — the point
+        # of an input guardrail is to keep the suspect text away from the
+        # model entirely, not just flag it after the fact.
+        return RAGAnswer(
+            answer="I can't process that request.",
+            citations=[],
+            guardrail_flags=[injection_flag],
+        )
+
     deps = AgentDeps(access=access, retrieval_client=retrieval_client)
 
     start = time.perf_counter()
     result = await agent.run(query, deps=deps)
     elapsed_ms = (time.perf_counter() - start) * 1000
 
-    citations = await _build_citations(retrieval_client, deps.retrieved_chunks)
+    guardrail_flags: list[str] = []
+    safe_chunks, acl_flag = filter_acl_violations(access, deps.retrieved_chunks)
+    if acl_flag is not None:
+        guardrail_flags.append(acl_flag)
+
+    citations = await _build_citations(retrieval_client, safe_chunks)
     return RAGAnswer(
         answer=result.output.answer,
         citations=citations,
+        guardrail_flags=guardrail_flags,
         latency_ms={"agent_run_ms": round(elapsed_ms, 2)},
     )

@@ -13,13 +13,14 @@ from __future__ import annotations
 import asyncio
 import os
 
-from contracts import AccessContext, RAGAnswer, Role
+from contracts import AccessContext, RAGAnswer, RetrievalClient, Role
 from fastapi import FastAPI
+from providers import build_pydantic_ai_model as build_model
+from providers import connect_stdio
 from pydantic import BaseModel
 from pydantic_ai import Agent
 
-from .agent import AgentAnswer, AgentDeps, answer_question, build_model, build_orchestrator_agent
-from .mcp_client import RetrievalClient, connect_stdio
+from .agent import AgentAnswer, AgentDeps, answer_question, build_orchestrator_agent
 
 
 class QueryRequest(BaseModel):

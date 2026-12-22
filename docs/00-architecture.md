@@ -153,7 +153,7 @@ Every one of these is a `typing.Protocol` marked `@runtime_checkable`. Services 
 
 ## 7. Local infrastructure topology
 
-`infra/docker-compose.yml` brings up four services on a shared `rag-net` bridge network:
+`infra/docker-compose.yml` brings up ten services on a shared `rag-net` bridge network:
 
 | Service | Port(s) | Purpose |
 |---|---|---|
@@ -161,8 +161,14 @@ Every one of these is a `typing.Protocol` marked `@runtime_checkable`. Services 
 | `qdrant` | 6333 (REST + `/dashboard`), 6334 (gRPC) | HNSW vector index, hybrid search, ACL payload filter |
 | `prometheus` | 9090 | Scrapes `rag_api` `/metrics` (target goes live in Stage 4) |
 | `grafana` | 3001 → container 3000 | Pre-provisioned Prometheus datasource + placeholder dashboard (built out in Stage 4) |
+| `langfuse-web` | 3000 | Self-hosted Langfuse UI + public API (`docs/03-...md` §6) |
+| `langfuse-worker` | — (internal) | Background ingestion: writes traces/scores into ClickHouse |
+| `langfuse-postgres` | — (internal) | Langfuse's own app data (org/project/user/API-key records) |
+| `langfuse-clickhouse` | — (internal) | Langfuse's trace/score analytics store — what `eval_runner` ultimately writes into |
+| `langfuse-redis` | — (internal) | Langfuse's ingestion queue/cache |
+| `langfuse-minio` | 9002 (S3 API), 9003 (console) | S3-compatible blob storage for Langfuse's event/media uploads |
 
-Ollama is **not** containerized — it runs on the host at `http://localhost:11434` and is reached directly by host-run Python processes during development. Langfuse defaults to Langfuse Cloud (free tier) via `.env`; a self-hosted `langfuse` + `otel-collector` pair is an optional addition to the compose file later, not a Stage 0 requirement.
+Ollama is **not** containerized — it runs on the host at `http://localhost:11434` and is reached directly by host-run Python processes during development. Langfuse's five supporting services (`infra/langfuse.env`) are intentionally not real secrets — see that file's header for why checking generated-but-fixed credentials into git is fine here, the same reasoning as DynamoDB Local's `"local"/"local"` credentials in `.env.example`. `LANGFUSE_INIT_*` auto-provisions one org/project/user/API-key pair on first boot, so `docker compose up` gives you a working, logged-in-capable Langfuse with no manual sign-up step — those same keys are already wired into `.env.example`.
 
 `infra/Makefile` wraps the common commands (`make up`, `make down`, `make logs`, `make bootstrap-dynamodb`, `make reset`).
 

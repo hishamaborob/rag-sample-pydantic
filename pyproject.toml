@@ -9,6 +9,7 @@ dependencies = [
     "ingestion-governance",
     "mcp-retrieval-server",
     "rag-api",
+    "eval-runner",
 ]
 
 [tool.uv.sources]
@@ -17,6 +18,7 @@ rag-providers = { workspace = true }
 ingestion-governance = { workspace = true }
 mcp-retrieval-server = { workspace = true }
 rag-api = { workspace = true }
+eval-runner = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -36,13 +38,12 @@ infra = [
 package = false
 
 [tool.uv.workspace]
-# Service packages are added here as their own stages scaffold them
-# (Stage 3: services/eval_runner).
 members = [
     "packages/*",
     "services/ingestion_governance",
     "services/mcp_retrieval_server",
     "services/rag_api",
+    "services/eval_runner",
 ]
 
 [tool.ruff]

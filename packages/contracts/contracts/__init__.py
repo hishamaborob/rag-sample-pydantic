@@ -1,4 +1,5 @@
 from .chunkers import Chunker
+from .mcp import RetrievalClient
 from .models import (
     AccessContext,
     ChunkRecord,
@@ -34,6 +35,7 @@ __all__ = [
     "LLMProvider",
     "RAGAnswer",
     "Reranker",
+    "RetrievalClient",
     "RetrievalRequest",
     "RetrievedChunk",
     "Role",

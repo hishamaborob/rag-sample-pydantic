@@ -1,4 +1,4 @@
-.PHONY: up down logs ps reset bootstrap-dynamodb
+.PHONY: up down logs ps reset bootstrap-dynamodb eval
 
 up:
 	docker compose -f docker-compose.yml up -d
@@ -18,3 +18,15 @@ reset:
 
 bootstrap-dynamodb:
 	cd .. && uv run --group infra python infra/dynamodb/bootstrap_tables.py
+
+# Runs `uv run eval`, auto-injecting the LANGFUSE_* vars from langfuse.env
+# so scores actually land in the self-hosted instance without you having to
+# export anything yourself. Extra CLI flags pass through, e.g.:
+#   make eval ARGS="--limit 5"
+#   make eval ARGS="--with-generation"
+eval:
+	cd .. && \
+	LANGFUSE_HOST=http://localhost:3000 \
+	LANGFUSE_PUBLIC_KEY=$$(grep '^LANGFUSE_INIT_PROJECT_PUBLIC_KEY=' infra/langfuse.env | cut -d= -f2) \
+	LANGFUSE_SECRET_KEY=$$(grep '^LANGFUSE_INIT_PROJECT_SECRET_KEY=' infra/langfuse.env | cut -d= -f2) \
+	uv run eval $(ARGS)

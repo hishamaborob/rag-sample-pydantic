@@ -33,6 +33,9 @@ class _FakeDocumentRepository:
     async def list_by_status(self, status: DocumentStatus) -> list[DocumentRecord]:
         return [d for d in self._by_id.values() if d.status == status]
 
+    async def list_all(self) -> list[DocumentRecord]:
+        return list(self._by_id.values())
+
     async def delete(self, doc_id: str) -> None:
         self._by_id.pop(doc_id, None)
 

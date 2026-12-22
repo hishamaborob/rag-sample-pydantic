@@ -22,10 +22,15 @@ from datetime import UTC, datetime
 import boto3
 import pytest
 from contracts import AccessContext, ChunkRecord, DocumentRecord
-from providers import DynamoDbDocumentRepository, FastEmbedEmbeddingProvider, QdrantVectorStore
+from providers import (
+    DynamoDbDocumentRepository,
+    FastEmbedEmbeddingProvider,
+    QdrantVectorStore,
+    connect_stdio,
+)
+from providers import build_pydantic_ai_model as build_model
 from qdrant_client import AsyncQdrantClient
-from rag_api.agent import answer_question, build_model, build_orchestrator_agent
-from rag_api.mcp_client import connect_stdio
+from rag_api.agent import answer_question, build_orchestrator_agent
 
 pytestmark = pytest.mark.integration
 

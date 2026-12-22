@@ -5,16 +5,12 @@ description = "FastAPI + PydanticAI orchestrator — connects to mcp_retrieval_s
 requires-python = ">=3.12"
 dependencies = [
     "rag-contracts",
-    "mcp>=1.2",
     "pydantic-ai-slim[openai]>=0.0.30",
     "fastapi>=0.115",
     "uvicorn>=0.30",
-    # Test-only in practice (used by test_cross_process_integration.py to
-    # seed an isolated Qdrant collection). Per-package [dependency-groups]
-    # don't get pulled in by the root's `uv sync --group dev`, so this is a
-    # plain dependency rather than a true test group. No rag_api/*.py
-    # production module imports it — the agent/API only ever talk to
-    # storage over MCP, never directly.
+    # McpRetrievalClient/connect_stdio (production: main.py spawns
+    # mcp-retrieval-server) and, test-only, DynamoDbDocumentRepository/
+    # QdrantVectorStore to seed data in test_cross_process_integration.py.
     "rag-providers",
 ]
 

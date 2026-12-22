@@ -16,14 +16,14 @@ project.
   pre-retrieval ACL filtering baked into the fused query
 - Extend services/ingestion_governance: IngestionPipeline now also
   computes and upserts sparse vectors; required migrating (delete +
-  re-ingest) the real `chunks` Qdrant collection to the new named-vector
+  re-ingest) the real chunks Qdrant collection to the new named-vector
   schema, which surfaced a real gap — the auditor only checks DynamoDB,
-  so wiping Qdrant alone left it reporting false "unchanged" skips
+  so wiping Qdrant alone left it reporting false 'unchanged' skips
 - Add services/mcp_retrieval_server: HybridSearchEngine (merge/dedup
   across sub-queries, RRF-backed hybrid search, rerank against the
   primary query), a PydanticAI query-decomposition agent
   (output_type=QueryPlan, swappable TestModel/Ollama), RetrievalTools,
-  and an MCP server (official `mcp` SDK) exposing search_knowledge_base,
+  and an MCP server (official mcp SDK) exposing search_knowledge_base,
   get_document_metadata, list_accessible_collections
 - Add services/rag_api: a PydanticAI orchestrator agent whose only tool
   is search_knowledge_base, backed by a hand-wired MCP ClientSession
@@ -39,8 +39,8 @@ project.
   hybrid search, MCP transport wiring via in-memory streams, and a
   genuine cross-process test spawning mcp-retrieval-server as a
   subprocess from rag_api)
-- Fix a real pytest footgun: two sibling services' `tests/` packages
-  share the literal name "tests", which breaks both Python's import
+- Fix a real pytest footgun: two sibling services' tests/ packages
+  share the literal name 'tests', which breaks both Python's import
   system and pytest's conftest-as-plugin loading if conftest.py is
   imported directly across service boundaries — removed __init__.py
   from all tests/ dirs and switched shared fakes to fixtures

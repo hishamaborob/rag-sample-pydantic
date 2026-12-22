@@ -34,6 +34,9 @@ class _InMemoryDocumentRepository:
     async def list_by_status(self, status: DocumentStatus) -> list[DocumentRecord]:
         return [d for d in self._by_id.values() if d.status == status]
 
+    async def list_all(self) -> list[DocumentRecord]:
+        return list(self._by_id.values())
+
     async def delete(self, doc_id: str) -> None:
         self._by_id.pop(doc_id, None)
 
@@ -53,6 +56,24 @@ class _InMemoryChunkRepository:
         self._by_doc.pop(doc_id, None)
 
 
+class _InMemoryVectorStore:
+    """Records every call instead of doing real vector math — used to prove
+    the pipeline calls upsert/delete_by_doc correctly, not to test search."""
+
+    def __init__(self) -> None:
+        self.upserted_doc_ids: list[str] = []
+        self.deleted_doc_ids: list[str] = []
+
+    async def upsert(self, chunks: list[ChunkRecord], dense_vectors, sparse_vectors=None) -> None:
+        self.upserted_doc_ids.extend(chunk.doc_id for chunk in chunks)
+
+    async def search(self, dense_vector, access, top_k, sparse_vector=None):
+        raise NotImplementedError
+
+    async def delete_by_doc(self, doc_id: str) -> None:
+        self.deleted_doc_ids.append(doc_id)
+
+
 @pytest.fixture
 def InMemoryDocumentRepository() -> type[_InMemoryDocumentRepository]:
     return _InMemoryDocumentRepository
@@ -61,3 +82,8 @@ def InMemoryDocumentRepository() -> type[_InMemoryDocumentRepository]:
 @pytest.fixture
 def InMemoryChunkRepository() -> type[_InMemoryChunkRepository]:
     return _InMemoryChunkRepository
+
+
+@pytest.fixture
+def InMemoryVectorStore() -> type[_InMemoryVectorStore]:
+    return _InMemoryVectorStore

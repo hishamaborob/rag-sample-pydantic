@@ -9,6 +9,10 @@ volumes:
   qdrant-data:
   prometheus-data:
   grafana-data:
+  langfuse-postgres-data:
+  langfuse-clickhouse-data:
+  langfuse-clickhouse-logs:
+  langfuse-minio-data:
 
 services:
   dynamodb-local:
@@ -69,6 +73,123 @@ services:
     networks:
       - rag-net
 
-# Langfuse is used via Langfuse Cloud by default (see .env.example). A
-# self-hosted `langfuse` + `otel-collector` service pair is optional and can
-# be added here later — it is not required for any stage's test suite.
+  # --- Self-hosted Langfuse (v3) and its own storage stack ---
+  # Postgres (app data) + ClickHouse (trace/score analytics) + MinIO
+  # (S3-compatible blob storage) + Redis (queues/cache) is the full stack
+  # Langfuse v3 requires — see docs/03-phase3-eval-guardrails-observability.md
+  # §6 for why self-hosting needs all four, not just a single "langfuse" box.
+
+  langfuse-postgres:
+    image: postgres:16
+    container_name: rag-langfuse-postgres
+    env_file: ./langfuse.env
+    healthcheck:
+      # $$ (not $) so compose passes a literal $POSTGRES_USER through to the
+      # container's own shell, which resolves it from env_file at runtime —
+      # compose's own ${VAR} substitution only reads the shell/project .env,
+      # never a service's env_file.
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - langfuse-postgres-data:/var/lib/postgresql/data
+    networks:
+      - rag-net
+
+  langfuse-clickhouse:
+    image: clickhouse/clickhouse-server:24.12
+    container_name: rag-langfuse-clickhouse
+    user: "101:101"
+    env_file: ./langfuse.env
+    environment:
+      CLICKHOUSE_DB: default
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 -O - http://localhost:8123/ping || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 1s
+    volumes:
+      - langfuse-clickhouse-data:/var/lib/clickhouse
+      - langfuse-clickhouse-logs:/var/log/clickhouse-server
+    networks:
+      - rag-net
+
+  langfuse-minio:
+    # Docker Hub's official minio/minio now requires a paid login to pull at
+    # all (even "latest"); this is a community rebuild of the same open-source
+    # MinIO server that's still publicly pullable.
+    image: alpine/minio:RELEASE.2025-10-15T17-29-55Z
+    container_name: rag-langfuse-minio
+    # Same root-owned-named-volume permission issue as dynamodb-local above.
+    user: root
+    entrypoint: sh
+    command: -c 'mkdir -p /data/langfuse && minio server --address ":9000" --console-address ":9001" /data'
+    env_file: ./langfuse.env
+    healthcheck:
+      # This community rebuild doesn't bundle the `mc` CLI the official
+      # image ships (the usual `mc ready local` healthcheck), but `wget` is
+      # present and MinIO's own HTTP health endpoint works just as well.
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:9000/minio/health/live"]
+      interval: 2s
+      timeout: 5s
+      retries: 10
+      start_period: 1s
+    ports:
+      - "9002:9000" # S3 API (9090/9091 are taken by Prometheus)
+      - "9003:9001" # web console
+    volumes:
+      - langfuse-minio-data:/data
+    networks:
+      - rag-net
+
+  langfuse-redis:
+    image: redis:7-alpine
+    container_name: rag-langfuse-redis
+    entrypoint: sh
+    command: ["-c", "redis-server --requirepass \"$$REDIS_PASSWORD\""]
+    env_file: ./langfuse.env
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping"]
+      interval: 3s
+      timeout: 5s
+      retries: 10
+    networks:
+      - rag-net
+
+  langfuse-worker:
+    image: langfuse/langfuse-worker:3
+    container_name: rag-langfuse-worker
+    restart: unless-stopped
+    depends_on:
+      langfuse-postgres:
+        condition: service_healthy
+      langfuse-clickhouse:
+        condition: service_healthy
+      langfuse-minio:
+        condition: service_healthy
+      langfuse-redis:
+        condition: service_healthy
+    env_file: ./langfuse.env
+    networks:
+      - rag-net
+
+  langfuse-web:
+    image: langfuse/langfuse:3
+    container_name: rag-langfuse-web
+    restart: unless-stopped
+    depends_on:
+      langfuse-postgres:
+        condition: service_healthy
+      langfuse-clickhouse:
+        condition: service_healthy
+      langfuse-minio:
+        condition: service_healthy
+      langfuse-redis:
+        condition: service_healthy
+    env_file: ./langfuse.env
+    ports:
+      - "3000:3000"
+    networks:
+      - rag-net
