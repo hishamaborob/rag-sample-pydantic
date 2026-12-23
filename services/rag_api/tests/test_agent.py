@@ -182,3 +182,69 @@ async def test_system_prompt_is_resolved_on_every_run(FakeRetrievalClient) -> No
         await answer_question(agent, "q", ACCESS, FakeRetrievalClient(), top_k=5, max_citations=5)
 
     assert sent == ["v1", "v2"]
+
+
+async def test_answer_id_is_the_id_of_one_connected_trace(
+    FakeRetrievalClient, record_spans
+) -> None:
+    spans = record_spans()
+    client = FakeRetrievalClient(
+        documents=[DOCUMENT], search_results=[RetrievedChunk(chunk=CHUNK, dense_score=0.9)]
+    )
+    agent = build_orchestrator_agent(
+        build_model(use_mock=True), StaticPromptProvider(), output_retries=0
+    )
+
+    answer = await answer_question(
+        agent, "my question", ACCESS, client, top_k=5, max_citations=5, trace_content=True
+    )
+
+    by_name = {s.name: s for s in spans()}
+    assert {f"{s.context.trace_id:032x}" for s in spans()} == {answer.answer_id}
+    assert {"input_guardrail", "output_guardrail", "citation_build"} <= by_name.keys()
+    root = by_name["rag_query"]
+    assert root.parent is None
+    assert root.attributes["langfuse.observation.input"] == "my question"
+    assert any("gen_ai.usage.input_tokens" in s.attributes for s in spans())
+
+
+async def test_trace_content_off_keeps_text_out_of_every_span(
+    FakeRetrievalClient, record_spans
+) -> None:
+    spans = record_spans(include_content=False)
+
+    def _invalid(messages: list[ModelMessage], agent_info: AgentInfo) -> ModelResponse:
+        return ModelResponse(parts=[TextPart(content='{"error": "SECRET-ANSWER"}')])
+
+    ok = build_orchestrator_agent(
+        build_model(use_mock=True), StaticPromptProvider(), output_retries=0
+    )
+    failing = build_orchestrator_agent(
+        FunctionModel(_invalid), StaticPromptProvider(), output_retries=1
+    )
+    client = FakeRetrievalClient(
+        documents=[DOCUMENT], search_results=[RetrievedChunk(chunk=CHUNK, dense_score=0.9)]
+    )
+    for agent in (ok, failing):
+        await answer_question(agent, "SECRET-QUESTION", ACCESS, client, top_k=5, max_citations=5)
+
+    dump = "".join(s.to_json() for s in spans())
+    assert "rag_query" in dump
+    for text in ("SECRET-QUESTION", "SECRET-ANSWER", CHUNK.text):
+        assert text not in dump
+
+
+async def test_failed_generation_marks_the_trace_as_error(
+    FakeRetrievalClient, record_spans
+) -> None:
+    spans = record_spans()
+    agent = build_orchestrator_agent(
+        FunctionModel(lambda *_: ModelResponse(parts=[TextPart(content="{}")])),
+        StaticPromptProvider(),
+        output_retries=0,
+    )
+
+    await answer_question(agent, "q", ACCESS, FakeRetrievalClient(), top_k=5, max_citations=5)
+
+    root = next(s for s in spans() if s.name == "rag_query")
+    assert root.status.description == GENERATION_FAILED_FLAG

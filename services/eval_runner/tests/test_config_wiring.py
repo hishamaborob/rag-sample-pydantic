@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import json
 from contextlib import asynccontextmanager
 
+import httpx
 from eval_runner import cli
 from eval_runner.langfuse_logger import LangfuseScoreLogger
 from providers import Settings
@@ -54,3 +56,20 @@ def test_langfuse_logger_is_enabled_by_keys_from_env_file(tmp_path, monkeypatch)
 
     assert LangfuseScoreLogger(Settings(_env_file=env_file)).enabled
     assert not LangfuseScoreLogger(Settings(_env_file=None)).enabled
+
+
+def test_scores_are_attached_to_the_answers_trace() -> None:
+    posted = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        posted.append(json.loads(request.content))
+        return httpx.Response(200, json={})
+
+    logger = LangfuseScoreLogger(Settings(_env_file=None))
+    logger._client = httpx.Client(  # noqa: SLF001
+        base_url="http://langfuse.test", transport=httpx.MockTransport(handler)
+    )
+    logger.log_case_scores("trace-1", {"mrr": 0.5}, case_id="case-1")
+
+    assert posted[0]["traceId"] == "trace-1"
+    assert posted[0]["metadata"] == {"case_id": "case-1"}

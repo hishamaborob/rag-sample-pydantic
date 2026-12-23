@@ -1511,6 +1511,7 @@ version = "0.1.0"
 source = { editable = "services/mcp_retrieval_server" }
 dependencies = [
     { name = "mcp" },
+    { name = "opentelemetry-api" },
     { name = "pydantic-ai-slim", extra = ["openai"] },
     { name = "rag-contracts" },
     { name = "rag-providers" },
@@ -1519,6 +1520,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "mcp", specifier = ">=1.2" },
+    { name = "opentelemetry-api", specifier = ">=1.45" },
     { name = "pydantic-ai-slim", extras = ["openai"], specifier = ">=0.0.30" },
     { name = "rag-contracts", editable = "packages/contracts" },
     { name = "rag-providers", editable = "packages/providers" },
@@ -2721,6 +2723,7 @@ version = "0.1.0"
 source = { editable = "services/rag_api" }
 dependencies = [
     { name = "fastapi" },
+    { name = "opentelemetry-api" },
     { name = "prometheus-client" },
     { name = "pydantic-ai-slim", extra = ["openai"] },
     { name = "rag-contracts" },
@@ -2731,6 +2734,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
+    { name = "opentelemetry-api", specifier = ">=1.45" },
     { name = "prometheus-client", specifier = ">=0.21" },
     { name = "pydantic-ai-slim", extras = ["openai"], specifier = ">=0.0.30" },
     { name = "rag-contracts", editable = "packages/contracts" },
@@ -2759,6 +2763,9 @@ dependencies = [
     { name = "httpx" },
     { name = "langfuse" },
     { name = "mcp" },
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-exporter-otlp-proto-http" },
+    { name = "opentelemetry-sdk" },
     { name = "pydantic-ai-slim", extra = ["openai"] },
     { name = "pydantic-settings" },
     { name = "qdrant-client" },
@@ -2773,6 +2780,9 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.27" },
     { name = "langfuse", specifier = ">=5.3,<6" },
     { name = "mcp", specifier = ">=1.2" },
+    { name = "opentelemetry-api", specifier = ">=1.45" },
+    { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.45" },
+    { name = "opentelemetry-sdk", specifier = ">=1.45" },
     { name = "pydantic-ai-slim", extras = ["openai"], specifier = ">=0.0.30" },
     { name = "pydantic-settings", specifier = ">=2.16.4" },
     { name = "qdrant-client", specifier = ">=1.12,<1.13" },

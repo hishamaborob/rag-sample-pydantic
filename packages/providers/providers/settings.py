@@ -96,6 +96,8 @@ class Settings(BaseSettings):
     langfuse_public_key: str | None = None
     langfuse_secret_key: str | None = None
     langfuse_timeout_seconds: float = 10.0
+    # Include questions, retrieved passages and answers in traces.
+    langfuse_trace_content: bool = True
     # Which labelled version of each prompt this environment runs.
     langfuse_prompt_label: str = "production"
     langfuse_prompt_cache_ttl_seconds: int = Field(default=60, ge=0)

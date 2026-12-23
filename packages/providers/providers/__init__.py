@@ -23,6 +23,7 @@ from .storage.dynamodb import (
     DynamoDbFeedbackRepository,
 )
 from .storage.qdrant_store import QdrantVectorStore
+from .tracing import configure_tracing, flush_tracing
 
 __all__ = [
     "CrossEncoderReranker",
@@ -45,5 +46,7 @@ __all__ = [
     "build_prompt_provider",
     "build_pydantic_ai_model",
     "build_qdrant_client",
+    "configure_tracing",
     "connect_stdio",
+    "flush_tracing",
 ]

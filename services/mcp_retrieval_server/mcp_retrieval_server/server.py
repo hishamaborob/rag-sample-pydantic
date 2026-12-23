@@ -26,6 +26,7 @@ from providers import (
     build_embedding_provider,
     build_prompt_provider,
     build_qdrant_client,
+    configure_tracing,
 )
 
 from .retrieval.hybrid_search import HybridSearchEngine
@@ -96,7 +97,9 @@ def build_server(tools: RetrievalTools | None = None) -> MCPServer:
 
 
 def main() -> None:
-    build_server().run()
+    settings = Settings()
+    configure_tracing(settings, "mcp-retrieval-server")
+    build_server(build_tools(settings)).run()
 
 
 if __name__ == "__main__":

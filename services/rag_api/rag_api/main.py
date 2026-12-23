@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
 from contracts import (
@@ -32,7 +34,9 @@ from providers import (
     Settings,
     build_dynamo_resource,
     build_prompt_provider,
+    configure_tracing,
     connect_stdio,
+    flush_tracing,
 )
 from providers import build_pydantic_ai_model as build_model
 from pydantic import BaseModel, Field
@@ -58,6 +62,13 @@ class FeedbackRequest(BaseModel):
     user_id: str
 
 
+@asynccontextmanager
+async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    yield
+    # uvicorn re-raises SIGTERM after shutdown, which skips atexit handlers.
+    await asyncio.to_thread(flush_tracing)
+
+
 def create_app(
     agent: Agent[AgentDeps, AgentAnswer],
     retrieval_client: RetrievalClient,
@@ -65,7 +76,7 @@ def create_app(
     settings: Settings | None = None,
 ) -> FastAPI:
     settings = settings or Settings()
-    app = FastAPI(title="RAG API")
+    app = FastAPI(title="RAG API", lifespan=_lifespan)
 
     # apps/web (Vite dev server, default localhost:5173) is the only
     # browser client — origins are configurable since a deployed build
@@ -87,6 +98,7 @@ def create_app(
             retrieval_client,
             top_k=settings.retrieval_top_k if request.top_k is None else request.top_k,
             max_citations=settings.max_citations,
+            trace_content=settings.langfuse_trace_content,
         )
 
     @app.post("/feedback", status_code=201)
@@ -114,6 +126,7 @@ def main() -> None:
     import uvicorn
 
     settings = Settings()
+    configure_tracing(settings, "rag-api")
 
     async def run() -> None:
         async with connect_stdio() as retrieval_client:

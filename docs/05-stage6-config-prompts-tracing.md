@@ -254,7 +254,7 @@ Two cautions:
 
 The plan named SDK v3, but 5.x was current by the time this was built. Both
 were tested against the pinned server (3.225.1), and 5.x is used. The client is
-created with `tracing_enabled=False`: tracing arrives in 6c. The
+created with `tracing_enabled=False`, because tracing is set up separately (§3). The
 `create_score()` problem from `docs/03-...md` §6 is a different API and doesn't
 affect prompts. It hasn't been re-tested on 5.x.
 
@@ -274,3 +274,132 @@ answers. Version 2 added "end the answer with ZEBRA-42":
 
 The query rewriter and the three judges were checked by capturing the system
 prompt their real wiring sends to the model: each one was the Langfuse text.
+
+## 3. Checkpoint 6c — Tracing and token/cost tracking
+
+### 3.1 What a trace adds
+
+Prometheus says answers are slow *on average*. A trace says why *this* answer
+was slow. It's a tree of **spans**, each a timed operation with a parent. This
+is a real one, from "Where are the AcmeCorp offices?":
+
+```
+rag_query                                  74.6s   rag-api
+├─ input_guardrail                          0.0s
+├─ agent run                               74.5s   prompt rag-orchestrator-system v1
+│  ├─ chat qwen3:8b                         9.2s   463 tokens
+│  ├─ search_knowledge_base                48.6s   cache.hit=false
+│  │  └─ MCP send tools/call               48.6s
+│  │     └─ search_knowledge_base          48.6s   mcp-retrieval-server (other process)
+│  │        ├─ query_rewrite               47.1s   prompt query-rewrite-system v1
+│  │        │  ├─ chat qwen3:8b            17.9s   531 tokens
+│  │        │  └─ chat qwen3:8b            29.1s   844 tokens
+│  │        ├─ retrieval                    0.3s   6 candidates
+│  │        └─ rerank                       1.3s
+│  └─ chat qwen3:8b                        16.7s   897 tokens
+├─ output_guardrail                         0.0s
+└─ citation_build                           0.1s
+```
+
+`latency_ms` reported this as "retrieval: 48.6s", which points at Qdrant. The
+trace shows that the search took 0.3s. The time went to the query rewriter,
+which made a second model call: PydanticAI does that when the first output
+fails validation. If you want faster answers, start there.
+
+### 3.2 Where the spans come from
+
+Most are not hand-written:
+
+| Source | Spans |
+|---|---|
+| PydanticAI (`Agent.instrument_all`) | agent runs, model calls with token counts, tool calls |
+| MCP SDK (automatic) | both sides of each MCP request |
+| This project | `rag_query`, the guardrails, `citation_build`, `query_rewrite`, `retrieval`, `rerank` |
+
+Services only use the vendor-neutral `opentelemetry` API. `providers/tracing.py`
+is the one place that knows spans go to Langfuse. Without keys it does nothing,
+and the span calls in the code cost almost nothing.
+
+### 3.3 One trace across two processes
+
+A span's parent is normally found in the process's own memory, so a subprocess
+would start an unrelated trace. The fix is **context propagation**: the caller
+sends its trace ID and span ID with the request, in the W3C `traceparent`
+format, and the receiver uses them as the parent. Over HTTP that's a header.
+MCP over stdio has no headers, so it goes in the request's `_meta` field.
+
+The plan was to add a `trace_context` field to `RetrievalRequest`. That turned
+out to be unnecessary, because the installed MCP SDK already does it for every
+call. It also keeps transport details out of the data contract.
+`test_server_spans_join_the_callers_trace` would catch an SDK upgrade that
+dropped this.
+
+### 3.4 The answer ID is the trace ID
+
+`answer_id` was a random 32-character hex string, which is exactly the format
+of a trace ID. With tracing on they are now the same value, so an answer, its
+row in `feedback_events` and its eval scores all lead to one trace:
+`http://localhost:3000/project/rag-sample/traces/<answer_id>`.
+
+Eval scores used to be filed under the golden case ID, which matched no trace.
+`eval --with-generation` now attaches them to the answer they judge, with the
+case ID as metadata. A retrieval-only run has no answer, so it still uses the
+case ID.
+
+### 3.5 Keeping noise out
+
+The first live run produced twice as many traces as questions. FastAPI creates
+spans by itself too, so each `/query` had a second, empty trace, and every
+Prometheus scrape of `/metrics` would have added another. Tests with fakes had
+not shown this.
+
+A **sampler** decides at the first span whether to record a trace.
+`_SkipTransportTraces` refuses ones started by HTTP requests or MCP handshakes.
+`rag_query` always starts its own trace, so questions are unaffected.
+
+MCP tool calls may start a trace, so the direct searches `eval` makes show up
+as `search_knowledge_base` traces. Their query rewrites use tokens as well.
+
+### 3.6 Tokens and cost
+
+Every model call records input and output tokens. Cost shows as **$0**, because
+Langfuse multiplies tokens by a price per model and has none for `qwen3:8b`.
+That is accurate for a local model. To see costs, add a model definition with
+prices in the Langfuse project settings. It applies to new traces only.
+
+### 3.7 Traces contain restricted documents
+
+Retrieval enforces ACLs, but a trace of an `hr` question contains the HR
+passages, and **Langfuse doesn't know about this project's roles**. Anyone who
+can open the Langfuse project can read them. Set `LANGFUSE_TRACE_CONTENT=false`
+to keep timings, token counts and IDs but no text. Do that, or restrict access,
+before pointing `LANGFUSE_HOST` at a shared or cloud instance.
+
+User IDs are recorded either way.
+
+### 3.8 When Langfuse is down
+
+Spans are sent in batches from a background thread, so requests don't wait for
+Langfuse. Unsent spans are lost. Stopping `rag-api` takes a few seconds longer
+while it makes a last attempt.
+
+`rag-api` also flushes on shutdown explicitly. uvicorn re-raises SIGTERM once
+it finishes, which kills the process before Python's exit handlers run, so the
+last few seconds of traces would otherwise vanish on every deploy.
+
+### 3.9 Verification
+
+135 tests pass (127 unit, 8 integration), with no Langfuse needed. Live:
+
+| Check | Result |
+|---|---|
+| `/query` with `qwen3:8b` | One trace, spans from both processes, ID equal to `answer_id` |
+| `eval --with-generation --limit 1` | All five scores on that answer's trace |
+| Blocked prompt, then SIGTERM right away | Trace still arrived |
+| Repeated query (mock model) | `cache.hit=true`, no MCP search |
+| Langfuse unreachable (mock model) | Same latency as with it up; shutdown took 7s |
+| Temporary model price | Cost calculated correctly from tokens |
+
+One finding about the Stage 4 cache: asking `qwen3:8b` the same question twice
+missed it. The cache key is the search text the *model* writes, not the user's
+question, so different wording from the model means a miss.

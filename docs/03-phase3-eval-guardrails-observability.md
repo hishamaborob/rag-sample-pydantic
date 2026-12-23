@@ -242,7 +242,7 @@ Caching lives in `rag_api`, not inside `mcp_retrieval_server` — a deliberate l
 ## 15. Design decisions worth calling out (Phase 3B)
 
 - **Caching wraps `RetrievalClient` in `rag_api`, not inside `mcp_retrieval_server`.** Covered in detail in §11 — the short version is metrics locality (`rag_api` is the one process with `/metrics`) plus the fact that a query-level cache subsumes an embedding-level one for the dominant case (exact repeat questions).
-- **`generation_ms` is a derived approximation, not a direct measurement** (§10) — the only thing directly timed is total `agent_run_ms` and the sum of tool-call time; real per-stage tracing (query rewrite vs. generation vs. reranking, each as its own span) would need actual Langfuse/OTel instrumentation inside the agent's model-request hooks, which remains future work (`docs/00-architecture.md`'s tracing section is still unfilled, same as Stage 3 left it).
+- **`generation_ms` is a derived approximation, not a direct measurement** (§10) — the only thing directly timed is total `agent_run_ms` and the sum of tool-call time. Stage 6c added real per-stage tracing: see `docs/05-stage6-config-prompts-tracing.md` §3.
 - **Model routing defaults to doing nothing** (§12) — an explicit choice to make the feature safe-by-default rather than a drive-by latency win that quietly makes things worse on memory-constrained setups.
 - **`RAGAnswer.answer_id` is a plain field set by the caller (`answer_question`), not a Pydantic `default_factory`** — consistent with how `FeedbackEvent.feedback_id` already worked (Stage 3): ID generation is business logic the call site owns, not a model-level concern.
 

@@ -17,10 +17,13 @@ from contracts import (
     RetrievalRequest,
     RetrievedChunk,
 )
+from opentelemetry import trace
 from pydantic_ai import Agent
 
 from .retrieval.hybrid_search import HybridSearchEngine
 from .retrieval.query_rewriter import QueryPlan, decompose_query
+
+_tracer = trace.get_tracer(__name__)
 
 
 @dataclass
@@ -30,7 +33,8 @@ class RetrievalTools:
     query_rewrite_agent: Agent[AccessContext, QueryPlan]
 
     async def search_knowledge_base(self, request: RetrievalRequest) -> list[RetrievedChunk]:
-        plan = await decompose_query(self.query_rewrite_agent, request.query, request.access)
+        with _tracer.start_as_current_span("query_rewrite"):
+            plan = await decompose_query(self.query_rewrite_agent, request.query, request.access)
         # Dedup while keeping order; the original query always leads, since the
         # rewrite agent's plan is additive recall, never a trusted replacement
         # (see query_rewriter.py docstring — TestModel's plan ignores the prompt).

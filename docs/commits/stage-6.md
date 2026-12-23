@@ -141,3 +141,32 @@ answer change without a restart, then rolled back.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ```
+
+## Checkpoint 6c — Tracing and token/cost tracking
+
+```
+feat: trace every query to Langfuse across both processes
+
+Stage 6c of the RAG sample project, completing Stage 6. Each /query is
+one trace covering guardrails, model calls, the MCP boundary, query
+rewrite, retrieval, rerank and citations, with token counts.
+
+- providers/tracing.py: OpenTelemetry export to Langfuse. Does nothing
+  without keys
+- PydanticAI instrumentation for agent runs, model calls and tool calls;
+  own spans for the remaining stages
+- Trace context crosses stdio through the MCP SDK, so the planned
+  trace_context contract field was not needed
+- answer_id is now the trace ID, and eval scores attach to that trace
+  instead of the golden case ID
+- Traces record the prompt version used and whether the cache was hit
+- Sampler drops traces started by FastAPI and MCP handshakes
+- Flush on shutdown, since SIGTERM skips atexit handlers
+- New setting LANGFUSE_TRACE_CONTENT: false keeps text out of traces
+
+Verified: ruff and mypy clean, 135 tests passing (127 + 8 integration).
+Live with qwen3:8b: one connected trace per query, five eval scores on
+the right trace, no effect on queries when Langfuse is unreachable.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+```

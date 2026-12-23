@@ -25,6 +25,9 @@ from contracts import (
     RetrievalRequest,
     RetrievedChunk,
 )
+from opentelemetry import trace
+from opentelemetry.context import Context
+from opentelemetry.trace import StatusCode
 from pydantic import BaseModel
 from pydantic_ai import Agent, RunContext, UnexpectedModelBehavior
 from pydantic_ai.models import Model
@@ -37,6 +40,8 @@ from .metrics import (
     GUARDRAIL_BLOCKS_TOTAL,
     STAGE_LATENCY_SECONDS,
 )
+
+_tracer = trace.get_tracer(__name__)
 
 # Not a security guardrail like the input/output ones — an outcome flag for
 # when the model's final response never validated against AgentAnswer even
@@ -148,12 +153,57 @@ async def answer_question(
     *,
     top_k: int,
     max_citations: int,
+    trace_content: bool = False,
 ) -> RAGAnswer:
-    answer_id = uuid.uuid4().hex
+    """Answers one question inside its own trace. When tracing is on, the
+    answer_id *is* the trace ID, so an answer, its feedback and its eval scores
+    all lead to the same trace."""
+    # An empty Context makes this a new trace even if the caller has a span open.
+    with _tracer.start_as_current_span("rag_query", context=Context()) as span:
+        span_context = span.get_span_context()
+        answer_id = (
+            trace.format_trace_id(span_context.trace_id)
+            if span_context.is_valid
+            else uuid.uuid4().hex
+        )
+        span.set_attributes({"user.id": access.user_id, "role": access.role})
+        if trace_content:
+            span.set_attribute("langfuse.observation.input", query)
+
+        answer = await _answer(
+            agent,
+            query,
+            access,
+            retrieval_client,
+            answer_id=answer_id,
+            top_k=top_k,
+            max_citations=max_citations,
+        )
+
+        if answer.guardrail_flags:
+            span.set_attribute("guardrail_flags", answer.guardrail_flags)
+        if GENERATION_FAILED_FLAG in answer.guardrail_flags:
+            span.set_status(StatusCode.ERROR, GENERATION_FAILED_FLAG)
+        if trace_content:
+            span.set_attribute("langfuse.observation.output", answer.answer)
+        return answer
+
+
+async def _answer(
+    agent: Agent[AgentDeps, AgentAnswer],
+    query: str,
+    access: AccessContext,
+    retrieval_client: RetrievalClient,
+    *,
+    answer_id: str,
+    top_k: int,
+    max_citations: int,
+) -> RAGAnswer:
     total_start = time.perf_counter()
 
     input_guardrail_start = time.perf_counter()
-    injection_flag = check_prompt_injection(query)
+    with _tracer.start_as_current_span("input_guardrail"):
+        injection_flag = check_prompt_injection(query)
     input_guardrail_ms = (time.perf_counter() - input_guardrail_start) * 1000
     if injection_flag is not None:
         # Short-circuits before the agent/LLM is ever invoked — the point
@@ -221,14 +271,16 @@ async def answer_question(
 
     output_guardrail_start = time.perf_counter()
     guardrail_flags: list[str] = []
-    safe_chunks, acl_flag = filter_acl_violations(access, deps.retrieved_chunks)
+    with _tracer.start_as_current_span("output_guardrail"):
+        safe_chunks, acl_flag = filter_acl_violations(access, deps.retrieved_chunks)
     output_guardrail_ms = (time.perf_counter() - output_guardrail_start) * 1000
     if acl_flag is not None:
         guardrail_flags.append(acl_flag)
         GUARDRAIL_BLOCKS_TOTAL.labels(guardrail="output").inc()
 
     citation_start = time.perf_counter()
-    citations = await _build_citations(retrieval_client, safe_chunks, max_citations)
+    with _tracer.start_as_current_span("citation_build"):
+        citations = await _build_citations(retrieval_client, safe_chunks, max_citations)
     citation_build_ms = (time.perf_counter() - citation_start) * 1000
 
     total_ms = (time.perf_counter() - total_start) * 1000

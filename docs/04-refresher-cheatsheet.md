@@ -118,7 +118,7 @@ GET  /metrics  → Prometheus text exposition
 
 ```
 RAGAnswer = {
-  answer_id: str,                 # uuid4, generated once per answer_question call
+  answer_id: str,                 # also the Langfuse trace ID when tracing is on
   answer: str,
   citations: Citation[],          # doc_id, chunk_id, source_path, snippet
   guardrail_flags: str[],         # e.g. "prompt_injection", "generation_validation_failed"
@@ -128,8 +128,8 @@ RAGAnswer = {
 ```
 
 `generation_ms` is `agent_run_ms - retrieval_ms_total` — an approximation,
-not a direct measurement (no real span boundary exists between "model
-thinking" and "waiting on a tool call" in PydanticAI's loop as wired here).
+not a direct measurement. For exact per-call timings, open the answer's trace
+in Langfuse (`docs/05-...md` §3).
 
 ## 5. Where things live (quick index)
 
@@ -162,7 +162,7 @@ npm test             # Vitest, no live services needed
 npm run test:e2e     # Playwright, needs the full live stack (see §2) running first
 ```
 
-Backend: **124 tests**, 53 source files, `ruff`/`mypy` clean. Frontend:
+Backend: **135 tests**, 54 source files, `ruff`/`mypy` clean. Frontend:
 **8 Vitest tests** (3 files) + **2 Playwright e2e tests**, both verified
 passing live against the real stack as of Stage 5 — one exercises the happy
 path (grounded answer, citations, latency, Yes feedback), the other exercises

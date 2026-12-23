@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from contracts import Prompt, PromptProvider
 from langfuse import Langfuse
+from opentelemetry import trace
 
 from .settings import Settings
 
@@ -32,7 +33,7 @@ class LangfusePromptProvider:
 
     def get(self, prompt: Prompt) -> str:
         # max_retries=0: this is on the request path, and there's a fallback.
-        return self._client.get_prompt(
+        resolved = self._client.get_prompt(
             prompt.name,
             label=self._label,
             type="text",
@@ -40,7 +41,15 @@ class LangfusePromptProvider:
             cache_ttl_seconds=self._cache_ttl_seconds,
             fetch_timeout_seconds=self._timeout_seconds,
             max_retries=0,
-        ).prompt
+        )
+        # Runs inside the agent's span, so the trace shows which version was used.
+        trace.get_current_span().set_attributes(
+            {
+                "prompt.name": prompt.name,
+                "prompt.version": "code" if resolved.is_fallback else str(resolved.version),
+            }
+        )
+        return resolved.prompt
 
 
 def build_langfuse_client(settings: Settings) -> Langfuse | None:

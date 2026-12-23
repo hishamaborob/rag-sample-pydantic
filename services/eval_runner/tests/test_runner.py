@@ -46,6 +46,7 @@ async def test_generation_run_scores_rag_triad_via_mocked_rag_api(ScriptedRetrie
         return httpx.Response(
             200,
             json={
+                "answer_id": "trace-1",
                 "answer": "The error code is ERR-VPN-712.",
                 "citations": [{"snippet": "ERR-VPN-712 handshake failure"}],
                 "guardrail_flags": [],
@@ -74,6 +75,7 @@ async def test_generation_run_scores_rag_triad_via_mocked_rag_api(ScriptedRetrie
 
     result = report.case_results[0]
     assert result.generation_error is None
+    assert result.answer_id == "trace-1"
     assert result.context_relevance is not None
     assert result.faithfulness is not None
     assert result.answer_relevance is not None

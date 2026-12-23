@@ -94,7 +94,9 @@ async def _run(args: argparse.Namespace, settings: Settings) -> None:
             scores["faithfulness"] = result.faithfulness.score
         if result.answer_relevance:
             scores["answer_relevance"] = result.answer_relevance.score
-        logger.log_case_scores(result.case_id, scores)
+        # A retrieval-only run has no answer, so no trace: its scores are grouped by case ID.
+        trace_id = result.answer_id or result.case_id
+        logger.log_case_scores(trace_id, scores, case_id=result.case_id)
     logger.flush()
 
     _print_report(report, args.top_k, args.with_generation)

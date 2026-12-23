@@ -146,3 +146,20 @@ def test_query_rejects_out_of_range_top_k(FakeRetrievalClient, FakeFeedbackRepos
 
     assert response.status_code == 422
     assert client.search_call_count == 0
+
+
+def test_only_queries_are_traced_once(
+    FakeRetrievalClient, FakeFeedbackRepository, record_spans
+) -> None:
+    spans = record_spans()
+    agent = build_orchestrator_agent(
+        build_model(use_mock=True), StaticPromptProvider(), output_retries=0
+    )
+    client = TestClient(
+        create_app(agent, FakeRetrievalClient(), FakeFeedbackRepository(), SETTINGS)
+    )
+
+    client.get("/metrics")
+    client.post("/query", json={"query": "q", "user_id": "u1", "role": "hr"})
+
+    assert [s.name for s in spans() if s.parent is None] == ["rag_query"]

@@ -96,3 +96,26 @@ async def test_reranker_is_applied_to_merged_results_against_primary_query(
     results = await engine.search(["primary query"], ACCESS, top_k=5, use_hybrid=True)
     assert reranker.seen_query == "primary query"
     assert results[0].rerank_score == 99.0
+
+
+async def test_retrieval_and_rerank_have_their_own_spans(
+    ScriptedVectorStore, FakeEmbeddingProvider, FakeSparseEmbeddingProvider, record_spans
+) -> None:
+    class PassThroughReranker:
+        def rerank(self, query: str, chunks: list[RetrievedChunk]) -> list[RetrievedChunk]:
+            return chunks
+
+    engine = HybridSearchEngine(
+        vector_store=ScriptedVectorStore(responses=[[_retrieved("doc1-a", dense_score=0.1)]]),
+        embedding_provider=FakeEmbeddingProvider(),
+        sparse_embedding_provider=FakeSparseEmbeddingProvider(),
+        reranker=PassThroughReranker(),
+    )
+    spans = record_spans()
+
+    await engine.search(["q"], ACCESS, top_k=5, use_hybrid=True)
+
+    assert [(s.name, s.attributes["candidates"]) for s in spans()] == [
+        ("retrieval", 1),
+        ("rerank", 1),
+    ]

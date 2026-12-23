@@ -21,6 +21,7 @@ from mcp import ClientSession
 from mcp_retrieval_server.retrieval.query_rewriter import build_model, build_query_rewrite_agent
 from mcp_retrieval_server.server import build_server
 from mcp_retrieval_server.tools import RetrievalTools
+from opentelemetry import trace
 from providers import StaticPromptProvider
 
 _CANNED_CHUNK = ChunkRecord(
@@ -115,3 +116,23 @@ async def test_list_accessible_collections_round_trips(FakeDocumentRepository) -
             "list_accessible_collections", {"access": {"user_id": "u1", "role": "engineering"}}
         )
         assert result.structured_content["result"] == ["engineering"]
+
+
+async def test_server_spans_join_the_callers_trace(FakeDocumentRepository, record_spans) -> None:
+    async with _connected_session(FakeDocumentRepository) as session:
+        spans = record_spans()
+        with trace.get_tracer("test").start_as_current_span("caller") as caller:
+            await session.call_tool(
+                "search_knowledge_base",
+                {"request": {"query": "q", "access": {"user_id": "u1", "role": "engineering"}}},
+            )
+
+    by_name = {s.name: s for s in spans()}
+    rewrite = by_name["query_rewrite"]
+    server_call = by_name["tools/call search_knowledge_base"]
+    assert rewrite.context.trace_id == caller.get_span_context().trace_id
+    assert rewrite.parent.span_id == server_call.context.span_id
+    assert (
+        server_call.parent.span_id
+        == by_name["MCP send tools/call search_knowledge_base"].context.span_id
+    )

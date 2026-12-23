@@ -37,6 +37,8 @@ class CaseResult:
     faithfulness: Score | None = None
     answer_relevance: Score | None = None
     generation_error: str | None = None
+    # Also the ID of the answer's Langfuse trace.
+    answer_id: str | None = None
 
 
 @dataclass
@@ -111,6 +113,7 @@ class EvalRunner:
             "\n\n".join(c["snippet"] for c in payload["citations"]) or "(no citations retrieved)"
         )
         answer_text = payload["answer"]
+        result.answer_id = payload["answer_id"]
 
         assert self.faithfulness_agent is not None
         assert self.answer_relevance_agent is not None

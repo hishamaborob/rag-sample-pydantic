@@ -37,7 +37,7 @@ class LangfuseScoreLogger:
     def enabled(self) -> bool:
         return self._client is not None
 
-    def log_case_scores(self, case_id: str, scores: dict[str, float]) -> None:
+    def log_case_scores(self, trace_id: str, scores: dict[str, float], *, case_id: str) -> None:
         if self._client is None:
             return
         for name, value in scores.items():
@@ -47,7 +47,8 @@ class LangfuseScoreLogger:
                     json={
                         "name": name,
                         "value": value,
-                        "traceId": case_id,
+                        "traceId": trace_id,
+                        "metadata": {"case_id": case_id},
                         "dataType": "NUMERIC",
                     },
                 )

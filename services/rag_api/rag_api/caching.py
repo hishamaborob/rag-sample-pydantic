@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from contracts import AccessContext, DocumentRecord, RetrievalCache, RetrievalClient
 from contracts.models import RetrievalRequest, RetrievedChunk
+from opentelemetry import trace
 
 from .metrics import CACHE_REQUESTS_TOTAL
 
@@ -41,6 +42,8 @@ class CachingRetrievalClient:
     async def search_knowledge_base(self, request: RetrievalRequest) -> list[RetrievedChunk]:
         key = _cache_key(request)
         cached = await self._cache.get(key)
+        # On a hit the trace has no MCP spans; this says why.
+        trace.get_current_span().set_attribute("cache.hit", cached is not None)
         if cached is not None:
             CACHE_REQUESTS_TOTAL.labels(result="hit").inc()
             return cached
