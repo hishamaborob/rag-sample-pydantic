@@ -13,7 +13,12 @@ import asyncio
 from pathlib import Path
 
 import httpx
-from providers import Settings, build_pydantic_ai_model, connect_stdio
+from providers import (
+    Settings,
+    build_prompt_provider,
+    build_pydantic_ai_model,
+    connect_stdio,
+)
 
 from .golden_set import load_golden_set, select_cases
 from .langfuse_logger import LangfuseScoreLogger
@@ -60,12 +65,13 @@ async def _run(args: argparse.Namespace, settings: Settings) -> None:
                 base_url=settings.ollama_base_url,
                 model_name=settings.ollama_generation_model,
             )
+            prompts = build_prompt_provider(settings)
             http_client = httpx.AsyncClient(
                 base_url=args.rag_api_url, timeout=settings.eval_http_timeout_seconds
             )
-            context_relevance_agent = build_judge_agent(model, CONTEXT_RELEVANCE_PROMPT)
-            faithfulness_agent = build_judge_agent(model, FAITHFULNESS_PROMPT)
-            answer_relevance_agent = build_judge_agent(model, ANSWER_RELEVANCE_PROMPT)
+            context_relevance_agent = build_judge_agent(model, CONTEXT_RELEVANCE_PROMPT, prompts)
+            faithfulness_agent = build_judge_agent(model, FAITHFULNESS_PROMPT, prompts)
+            answer_relevance_agent = build_judge_agent(model, ANSWER_RELEVANCE_PROMPT, prompts)
 
         runner = EvalRunner(
             retrieval_client=retrieval_client,

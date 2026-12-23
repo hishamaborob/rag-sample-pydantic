@@ -15,7 +15,14 @@ from .models import (
     Role,
     SparseVector,
 )
-from .providers import EmbeddingProvider, LLMProvider, Reranker, SparseEmbeddingProvider
+from .providers import (
+    EmbeddingProvider,
+    LLMProvider,
+    Prompt,
+    PromptProvider,
+    Reranker,
+    SparseEmbeddingProvider,
+)
 from .storage import ChunkRepository, DocumentRepository, FeedbackRepository, VectorStore
 
 __all__ = [
@@ -33,6 +40,8 @@ __all__ = [
     "FeedbackEvent",
     "FeedbackRepository",
     "LLMProvider",
+    "Prompt",
+    "PromptProvider",
     "RAGAnswer",
     "Reranker",
     "RetrievalCache",

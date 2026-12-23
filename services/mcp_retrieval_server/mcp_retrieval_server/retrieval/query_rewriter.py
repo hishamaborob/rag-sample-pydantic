@@ -13,34 +13,48 @@ replacement. See `hybrid_search.py` / `tools.py` for where that happens.
 
 from __future__ import annotations
 
-from contracts import AccessContext
+from contracts import AccessContext, Prompt, PromptProvider
 from providers import build_pydantic_ai_model as build_model
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 from pydantic_ai.models import Model
 
-_SYSTEM_PROMPT = (
-    "You decompose a user's question about an internal company knowledge base "
+SYSTEM_PROMPT = Prompt(
+    name="query-rewrite-system",
+    text="You decompose a user's question about an internal company knowledge base "
     "(AcmeCorp policies and engineering runbooks) into 1-3 focused sub-queries "
     "for a hybrid dense+sparse search system. Keep each sub-query short and "
     "specific. If the question is already simple and specific, return it "
-    "unchanged as the only sub-query."
+    "unchanged as the only sub-query.",
 )
 
-__all__ = ["QueryPlan", "build_model", "build_query_rewrite_agent", "decompose_query"]
+__all__ = [
+    "SYSTEM_PROMPT",
+    "QueryPlan",
+    "build_model",
+    "build_query_rewrite_agent",
+    "decompose_query",
+]
 
 
 class QueryPlan(BaseModel):
     sub_queries: list[str] = Field(min_length=1, max_length=3)
 
 
-def build_query_rewrite_agent(model: Model) -> Agent[AccessContext, QueryPlan]:
-    return Agent(
+def build_query_rewrite_agent(
+    model: Model, prompts: PromptProvider
+) -> Agent[AccessContext, QueryPlan]:
+    agent: Agent[AccessContext, QueryPlan] = Agent(
         model,
         deps_type=AccessContext,
         output_type=QueryPlan,
-        system_prompt=_SYSTEM_PROMPT,
     )
+
+    @agent.system_prompt
+    def system_prompt() -> str:
+        return prompts.get(SYSTEM_PROMPT)
+
+    return agent
 
 
 async def decompose_query(

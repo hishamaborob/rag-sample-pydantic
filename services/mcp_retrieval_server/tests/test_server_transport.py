@@ -21,6 +21,7 @@ from mcp import ClientSession
 from mcp_retrieval_server.retrieval.query_rewriter import build_model, build_query_rewrite_agent
 from mcp_retrieval_server.server import build_server
 from mcp_retrieval_server.tools import RetrievalTools
+from providers import StaticPromptProvider
 
 _CANNED_CHUNK = ChunkRecord(
     chunk_id="eng-doc-0",
@@ -58,7 +59,9 @@ async def _connected_session(FakeDocumentRepository) -> AsyncIterator[ClientSess
     tools = RetrievalTools(
         document_repo=FakeDocumentRepository([_DOCUMENT]),
         search_engine=_CannedSearchEngine(),
-        query_rewrite_agent=build_query_rewrite_agent(build_model(use_mock=True)),
+        query_rewrite_agent=build_query_rewrite_agent(
+            build_model(use_mock=True), StaticPromptProvider()
+        ),
     )
     server = build_server(tools)
 

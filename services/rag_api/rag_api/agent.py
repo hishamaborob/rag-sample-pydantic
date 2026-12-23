@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from contracts import (
     AccessContext,
     Citation,
+    Prompt,
+    PromptProvider,
     RAGAnswer,
     RetrievalClient,
     RetrievalRequest,
@@ -43,8 +45,9 @@ from .metrics import (
 # answer_question's except UnexpectedModelBehavior clause).
 GENERATION_FAILED_FLAG = "generation_validation_failed"
 
-_SYSTEM_PROMPT = (
-    "You are AcmeCorp's internal knowledge assistant. Always call the "
+SYSTEM_PROMPT = Prompt(
+    name="rag-orchestrator-system",
+    text="You are AcmeCorp's internal knowledge assistant. Always call the "
     "search_knowledge_base tool at least once before answering — never "
     "answer from memory. Answer only using the retrieved passages; if "
     "nothing relevant comes back, say plainly that you don't have that "
@@ -52,7 +55,7 @@ _SYSTEM_PROMPT = (
     "object with exactly one field named 'answer' holding your reply as a "
     "string — including when you don't have the information, in which case "
     "set 'answer' to a plain sentence saying so. Never respond with any "
-    "other field name (for example, never use an 'error' field)."
+    "other field name (for example, never use an 'error' field).",
 )
 
 
@@ -73,17 +76,22 @@ class AgentDeps:
     retrieval_ms_total: float = 0.0
 
 
-def build_orchestrator_agent(model: Model, *, output_retries: int) -> Agent[AgentDeps, AgentAnswer]:
+def build_orchestrator_agent(
+    model: Model, prompts: PromptProvider, *, output_retries: int
+) -> Agent[AgentDeps, AgentAnswer]:
     agent: Agent[AgentDeps, AgentAnswer] = Agent(
         model,
         deps_type=AgentDeps,
         output_type=AgentAnswer,
-        system_prompt=_SYSTEM_PROMPT,
         # PydanticAI's own default is 1 retry; a real model occasionally needs a second nudge
         # (see the except UnexpectedModelBehavior clause below for what
         # happens if it still doesn't comply after that).
         retries={"output": output_retries},
     )
+
+    @agent.system_prompt
+    def system_prompt() -> str:
+        return prompts.get(SYSTEM_PROMPT)
 
     @agent.tool
     async def search_knowledge_base(ctx: RunContext[AgentDeps], query: str) -> str:

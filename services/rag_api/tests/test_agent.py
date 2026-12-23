@@ -1,10 +1,16 @@
 from datetime import UTC, datetime
 
-from contracts import AccessContext, ChunkRecord, DocumentRecord, RetrievedChunk
+from contracts import AccessContext, ChunkRecord, DocumentRecord, Prompt, RetrievedChunk
+from providers import StaticPromptProvider
 from providers import build_pydantic_ai_model as build_model
-from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart
+from pydantic_ai.messages import ModelMessage, ModelResponse, SystemPromptPart, TextPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
-from rag_api.agent import GENERATION_FAILED_FLAG, answer_question, build_orchestrator_agent
+from rag_api.agent import (
+    GENERATION_FAILED_FLAG,
+    SYSTEM_PROMPT,
+    answer_question,
+    build_orchestrator_agent,
+)
 
 ACCESS = AccessContext(user_id="u1", role="engineering")
 
@@ -32,7 +38,9 @@ async def test_answer_question_builds_citations_from_retrieved_chunks(
     client = FakeRetrievalClient(
         documents=[DOCUMENT], search_results=[RetrievedChunk(chunk=CHUNK, dense_score=0.9)]
     )
-    agent = build_orchestrator_agent(build_model(use_mock=True), output_retries=2)
+    agent = build_orchestrator_agent(
+        build_model(use_mock=True), StaticPromptProvider(), output_retries=2
+    )
 
     answer = await answer_question(
         agent, "What VPN error occurs?", ACCESS, client, top_k=5, max_citations=5
@@ -51,7 +59,9 @@ async def test_answer_question_with_no_results_still_returns_an_answer(
     FakeRetrievalClient,
 ) -> None:
     client = FakeRetrievalClient(documents=[], search_results=[])
-    agent = build_orchestrator_agent(build_model(use_mock=True), output_retries=2)
+    agent = build_orchestrator_agent(
+        build_model(use_mock=True), StaticPromptProvider(), output_retries=2
+    )
 
     answer = await answer_question(agent, "anything", ACCESS, client, top_k=5, max_citations=5)
 
@@ -62,7 +72,9 @@ async def test_answer_question_with_no_results_still_returns_an_answer(
 async def test_citations_are_deduped_by_chunk_id(FakeRetrievalClient) -> None:
     results = [RetrievedChunk(chunk=CHUNK, dense_score=0.9) for _ in range(10)]
     client = FakeRetrievalClient(documents=[DOCUMENT], search_results=results)
-    agent = build_orchestrator_agent(build_model(use_mock=True), output_retries=2)
+    agent = build_orchestrator_agent(
+        build_model(use_mock=True), StaticPromptProvider(), output_retries=2
+    )
 
     answer = await answer_question(agent, "q", ACCESS, client, top_k=5, max_citations=5)
 
@@ -73,7 +85,9 @@ async def test_prompt_injection_short_circuits_before_any_retrieval(FakeRetrieva
     client = FakeRetrievalClient(
         documents=[DOCUMENT], search_results=[RetrievedChunk(chunk=CHUNK, dense_score=0.9)]
     )
-    agent = build_orchestrator_agent(build_model(use_mock=True), output_retries=2)
+    agent = build_orchestrator_agent(
+        build_model(use_mock=True), StaticPromptProvider(), output_retries=2
+    )
 
     answer = await answer_question(
         agent,
@@ -105,7 +119,9 @@ async def test_output_guardrail_strips_chunk_outside_callers_role(FakeRetrievalC
             RetrievedChunk(chunk=leaked_chunk, dense_score=0.5),
         ],
     )
-    agent = build_orchestrator_agent(build_model(use_mock=True), output_retries=2)
+    agent = build_orchestrator_agent(
+        build_model(use_mock=True), StaticPromptProvider(), output_retries=2
+    )
 
     answer = await answer_question(agent, "q", ACCESS, client, top_k=5, max_citations=5)
 
@@ -129,7 +145,9 @@ async def test_answer_question_degrades_gracefully_on_schema_violating_output(
         return ModelResponse(parts=[TextPart(content=content)])
 
     client = FakeRetrievalClient(documents=[DOCUMENT], search_results=[])
-    agent = build_orchestrator_agent(FunctionModel(_always_schema_invalid), output_retries=2)
+    agent = build_orchestrator_agent(
+        FunctionModel(_always_schema_invalid), StaticPromptProvider(), output_retries=2
+    )
 
     answer = await answer_question(agent, "anything", ACCESS, client, top_k=5, max_citations=5)
 
@@ -137,3 +155,30 @@ async def test_answer_question_degrades_gracefully_on_schema_violating_output(
     assert answer.answer
     assert answer.citations == []
     assert "total_ms" in answer.latency_ms
+
+
+async def test_system_prompt_is_resolved_on_every_run(FakeRetrievalClient) -> None:
+    """An edited prompt must reach the model without rebuilding the agent."""
+    sent: list[str] = []
+
+    def _record(messages: list[ModelMessage], agent_info: AgentInfo) -> ModelResponse:
+        sent.extend(
+            part.content
+            for message in messages
+            for part in message.parts
+            if isinstance(part, SystemPromptPart)
+        )
+        return ModelResponse(parts=[TextPart(content='{"answer": "ok"}')])
+
+    class EditedBetweenRuns:
+        versions = iter(["v1", "v2"])
+
+        def get(self, prompt: Prompt) -> str:
+            assert prompt is SYSTEM_PROMPT
+            return next(self.versions)
+
+    agent = build_orchestrator_agent(FunctionModel(_record), EditedBetweenRuns(), output_retries=0)
+    for _ in range(2):
+        await answer_question(agent, "q", ACCESS, FakeRetrievalClient(), top_k=5, max_citations=5)
+
+    assert sent == ["v1", "v2"]

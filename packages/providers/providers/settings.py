@@ -96,6 +96,11 @@ class Settings(BaseSettings):
     langfuse_public_key: str | None = None
     langfuse_secret_key: str | None = None
     langfuse_timeout_seconds: float = 10.0
+    # Which labelled version of each prompt this environment runs.
+    langfuse_prompt_label: str = "production"
+    langfuse_prompt_cache_ttl_seconds: int = Field(default=60, ge=0)
+    # Short, because a cold fetch delays a user's request.
+    langfuse_prompt_timeout_seconds: int = Field(default=3, ge=1)
 
     @property
     def effective_rewrite_model(self) -> str:

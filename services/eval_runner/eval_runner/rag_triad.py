@@ -12,29 +12,33 @@ that they judge accurately. Real scoring requires a real model.
 
 from __future__ import annotations
 
+from contracts import Prompt, PromptProvider
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 from pydantic_ai.models import Model
 
-CONTEXT_RELEVANCE_PROMPT = (
-    "You judge retrieval quality for a RAG system. Given a QUESTION and the "
+CONTEXT_RELEVANCE_PROMPT = Prompt(
+    name="rag-triad-context-relevance",
+    text="You judge retrieval quality for a RAG system. Given a QUESTION and the "
     "CONTEXT that was retrieved for it, score from 0.0 (completely irrelevant) "
     "to 1.0 (directly relevant and sufficient to answer the question) how "
     "relevant the context is to the question. Be strict: context that is "
-    "topically related but doesn't actually address the question scores low."
+    "topically related but doesn't actually address the question scores low.",
 )
 
-FAITHFULNESS_PROMPT = (
-    "You judge groundedness for a RAG system. Given the CONTEXT that was "
+FAITHFULNESS_PROMPT = Prompt(
+    name="rag-triad-faithfulness",
+    text="You judge groundedness for a RAG system. Given the CONTEXT that was "
     "retrieved and the ANSWER that was generated, score from 0.0 (the answer "
     "contains claims not supported by the context — hallucination) to 1.0 "
-    "(every claim in the answer is directly supported by the context)."
+    "(every claim in the answer is directly supported by the context).",
 )
 
-ANSWER_RELEVANCE_PROMPT = (
-    "You judge answer quality for a RAG system. Given a QUESTION and the "
+ANSWER_RELEVANCE_PROMPT = Prompt(
+    name="rag-triad-answer-relevance",
+    text="You judge answer quality for a RAG system. Given a QUESTION and the "
     "ANSWER that was generated, score from 0.0 (doesn't address the question "
-    "at all) to 1.0 (directly and completely addresses the question)."
+    "at all) to 1.0 (directly and completely addresses the question).",
 )
 
 
@@ -43,8 +47,14 @@ class Score(BaseModel):
     reasoning: str
 
 
-def build_judge_agent(model: Model, system_prompt: str) -> Agent[None, Score]:
-    return Agent(model, output_type=Score, system_prompt=system_prompt)
+def build_judge_agent(model: Model, prompt: Prompt, prompts: PromptProvider) -> Agent[None, Score]:
+    agent: Agent[None, Score] = Agent(model, output_type=Score)
+
+    @agent.system_prompt
+    def system_prompt() -> str:
+        return prompts.get(prompt)
+
+    return agent
 
 
 async def score_context_relevance(agent: Agent[None, Score], question: str, context: str) -> Score:

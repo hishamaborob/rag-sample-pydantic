@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from contracts import AccessContext, DocumentRecord, RetrievalRequest, RetrievedChunk
 from mcp_retrieval_server.retrieval.query_rewriter import build_model, build_query_rewrite_agent
 from mcp_retrieval_server.tools import RetrievalTools
+from providers import StaticPromptProvider
 
 ACCESS = AccessContext(user_id="u1", role="finance")
 
@@ -24,7 +25,7 @@ def _build_tools(
     documents: list[DocumentRecord],
 ) -> RetrievalTools:
     document_repo = FakeDocumentRepository(documents)
-    agent = build_query_rewrite_agent(build_model(use_mock=True))
+    agent = build_query_rewrite_agent(build_model(use_mock=True), StaticPromptProvider())
     return RetrievalTools(
         document_repo=document_repo, search_engine=search_engine, query_rewrite_agent=agent
     )

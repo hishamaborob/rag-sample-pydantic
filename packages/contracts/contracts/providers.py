@@ -8,6 +8,7 @@ keeps Ollama optional and tests runnable without a daemon.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
 from .models import RetrievedChunk, SparseVector
@@ -55,3 +56,23 @@ class SparseEmbeddingProvider(Protocol):
     async def embed_documents(self, texts: list[str]) -> list[SparseVector]: ...
 
     async def embed_query(self, text: str) -> SparseVector: ...
+
+
+@dataclass(frozen=True)
+class Prompt:
+    """A named prompt. `text` ships with the code: it seeds the prompt store
+    and is what runs whenever the store has no answer."""
+
+    name: str
+    text: str
+
+
+@runtime_checkable
+class PromptProvider(Protocol):
+    """Resolves a Prompt to the text to use right now. Called once per agent
+    run rather than at startup, so an edited prompt applies without a restart.
+
+    Must not raise: a prompt store outage falls back to `prompt.text`.
+    """
+
+    def get(self, prompt: Prompt) -> str: ...

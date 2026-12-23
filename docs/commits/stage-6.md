@@ -110,3 +110,34 @@ case. Langfuse wasn't running, so score delivery was not re-tested.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ```
+
+## Checkpoint 6b — Versioned Langfuse prompts
+
+```
+feat: versioned prompts from Langfuse with fallback to code
+
+Stage 6b of the RAG sample project. All five LLM prompts (orchestrator,
+query rewrite, three RAG Triad judges) can be edited, versioned and
+rolled back in Langfuse without a deploy or restart.
+
+- contracts: Prompt (name + text shipped with the code) and the
+  PromptProvider protocol
+- providers: LangfusePromptProvider, StaticPromptProvider (tests, or no
+  Langfuse keys) and build_prompt_provider
+- Agents resolve their system prompt on every run via
+  @agent.system_prompt instead of fixing it at startup
+- Missing prompt, bad keys or an unreachable server fall back to the
+  text in code; cached prompts keep working through an outage
+- infra/seed_langfuse_prompts.py and `make seed-prompts`: create missing
+  prompts, never overwrite existing ones
+- New settings: LANGFUSE_PROMPT_LABEL, LANGFUSE_PROMPT_CACHE_TTL_SECONDS,
+  LANGFUSE_PROMPT_TIMEOUT_SECONDS
+- Add langfuse 5.x, tested against the pinned 3.225.1 server. Tracing
+  stays off until 6c
+
+Verified: ruff and mypy clean, 124 tests passing (116 + 8 integration).
+Live: edited the orchestrator prompt while rag-api was running, saw the
+answer change without a restart, then rolled back.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+```

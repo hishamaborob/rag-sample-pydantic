@@ -169,3 +169,108 @@ running, so scores actually arriving there was not re-tested.
 role list) and found already clean — single source of truth in `api.ts`
 (`BASE_URL`) and `types.ts` (`ROLES`) respectively. No frontend changes were
 needed for this checkpoint.
+
+## 2. Checkpoint 6b — Versioned Langfuse prompts
+
+### 2.1 Why take prompts out of the code
+
+A prompt behaves like code (one word can break structured output) but gets
+edited like content: often, by trial and error, sometimes by people who don't
+deploy. Keeping it only in Python means every wording change needs a release,
+and nobody can say which wording produced yesterday's answers.
+
+Langfuse stores each prompt as a series of immutable, numbered **versions**
+plus movable **labels**. The app never asks for "version 3". It asks for
+"whatever `production` points to". Shipping a prompt means moving the label
+forward, and rolling back means moving it back.
+
+| Prompt | Used by |
+|---|---|
+| `rag-orchestrator-system` | `rag_api/agent.py` |
+| `query-rewrite-system` | `mcp_retrieval_server/retrieval/query_rewriter.py` |
+| `rag-triad-context-relevance`, `rag-triad-faithfulness`, `rag-triad-answer-relevance` | `eval_runner/rag_triad.py` |
+
+The input guardrail's patterns stay in code. They're regexes, not prompts, and
+a security control shouldn't be editable from a web UI.
+
+### 2.2 How it fits together
+
+- `contracts.Prompt` is a name plus the text that ships with the code.
+- `contracts.PromptProvider` turns a `Prompt` into the text to use now.
+- `LangfusePromptProvider` asks Langfuse. `StaticPromptProvider` returns the
+  text in code. `build_prompt_provider(settings)` picks the static one when no
+  Langfuse keys are set, so tests and offline runs never touch the network.
+
+**The easy mistake is fetching the prompt at startup.** `Agent(system_prompt=text)`
+freezes the text for the life of the process, so edits in Langfuse would do
+nothing until a restart. The agents register a function with
+`@agent.system_prompt` instead, which PydanticAI calls on every run.
+`test_system_prompt_is_resolved_on_every_run` guards this.
+
+### 2.3 Caching and failure
+
+Fetching on every request would add a network call each time, so the SDK caches
+for `LANGFUSE_PROMPT_CACHE_TTL_SECONDS` (60). After that it serves the *old*
+text once more while refreshing in the background. **An edit therefore appears
+on the second request after the cache expires, not the first.** Remember this
+before deciding an edit "didn't work".
+
+| Situation | Text used |
+|---|---|
+| Langfuse down, prompt already cached | Last fetched version |
+| Langfuse down, nothing cached | Text in code |
+| Prompt or label missing, bad keys | Text in code |
+
+A cold fetch waits at most `LANGFUSE_PROMPT_TIMEOUT_SECONDS` (3) and doesn't
+retry, since a user is waiting. The SDK logs a warning whenever it falls back.
+
+The text in code is a safety net, not the source of truth. Once you edit a
+prompt in Langfuse the two differ, and an outage at startup would bring the
+code version back. `make seed-prompts` reports any difference, so copy
+important changes back into the code.
+
+### 2.4 Using it
+
+```bash
+cd infra && docker compose up -d && make seed-prompts
+```
+
+Seeding only creates what's missing and never overwrites an edit. Then, at
+http://localhost:3000 under Prompts, create a new version and give it the
+`production` label.
+
+`LANGFUSE_PROMPT_LABEL` chooses the label an environment follows. Set it to
+`staging` to try a version without affecting production. Run `make seed-prompts`
+with that label too, or every prompt without it falls back to code.
+
+Two cautions:
+- The `answer` field instructions in `rag-orchestrator-system` match the
+  `AgentAnswer` schema. Removing them brings back the failures from
+  `docs/03-...md` §17.
+- Changing a judge prompt changes what the scores mean. Don't compare RAG
+  Triad results across judge prompt versions.
+
+### 2.5 SDK version
+
+The plan named SDK v3, but 5.x was current by the time this was built. Both
+were tested against the pinned server (3.225.1), and 5.x is used. The client is
+created with `tracing_enabled=False`: tracing arrives in 6c. The
+`create_score()` problem from `docs/03-...md` §6 is a different API and doesn't
+affect prompts. It hasn't been re-tested on 5.x.
+
+### 2.6 Verification
+
+124 tests pass (116 unit, 8 integration). Live, against one `rag-api` process
+that was never restarted, with the cache set to 1 second and real `qwen3:8b`
+answers. Version 2 added "end the answer with ZEBRA-42":
+
+| Request | Marker in answer |
+|---|---|
+| Version 1 | no |
+| First after publishing version 2 | no (cached text, refresh triggered) |
+| Second after publishing | **yes** |
+| First after moving `production` back to version 1 | yes (cached text) |
+| Second after rollback | **no** |
+
+The query rewriter and the three judges were checked by capturing the system
+prompt their real wiring sends to the model: each one was the Langfuse text.

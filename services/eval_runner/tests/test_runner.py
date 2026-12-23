@@ -2,7 +2,7 @@ import httpx
 from contracts import EvalCase
 from eval_runner.rag_triad import CONTEXT_RELEVANCE_PROMPT, build_judge_agent
 from eval_runner.runner import EvalRunner
-from providers import build_pydantic_ai_model
+from providers import StaticPromptProvider, build_pydantic_ai_model
 
 CASE = EvalCase(
     case_id="case-1",
@@ -58,9 +58,15 @@ async def test_generation_run_scores_rag_triad_via_mocked_rag_api(ScriptedRetrie
     runner = EvalRunner(
         retrieval_client=client,
         http_client=http_client,
-        context_relevance_agent=build_judge_agent(model, CONTEXT_RELEVANCE_PROMPT),
-        faithfulness_agent=build_judge_agent(model, CONTEXT_RELEVANCE_PROMPT),
-        answer_relevance_agent=build_judge_agent(model, CONTEXT_RELEVANCE_PROMPT),
+        context_relevance_agent=build_judge_agent(
+            model, CONTEXT_RELEVANCE_PROMPT, StaticPromptProvider()
+        ),
+        faithfulness_agent=build_judge_agent(
+            model, CONTEXT_RELEVANCE_PROMPT, StaticPromptProvider()
+        ),
+        answer_relevance_agent=build_judge_agent(
+            model, CONTEXT_RELEVANCE_PROMPT, StaticPromptProvider()
+        ),
     )
 
     report = await runner.run([CASE])
@@ -87,9 +93,15 @@ async def test_generation_run_records_error_without_failing_retrieval_metrics(
     runner = EvalRunner(
         retrieval_client=client,
         http_client=http_client,
-        context_relevance_agent=build_judge_agent(model, CONTEXT_RELEVANCE_PROMPT),
-        faithfulness_agent=build_judge_agent(model, CONTEXT_RELEVANCE_PROMPT),
-        answer_relevance_agent=build_judge_agent(model, CONTEXT_RELEVANCE_PROMPT),
+        context_relevance_agent=build_judge_agent(
+            model, CONTEXT_RELEVANCE_PROMPT, StaticPromptProvider()
+        ),
+        faithfulness_agent=build_judge_agent(
+            model, CONTEXT_RELEVANCE_PROMPT, StaticPromptProvider()
+        ),
+        answer_relevance_agent=build_judge_agent(
+            model, CONTEXT_RELEVANCE_PROMPT, StaticPromptProvider()
+        ),
     )
 
     report = await runner.run([CASE])

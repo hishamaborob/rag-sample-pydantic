@@ -24,6 +24,7 @@ aggregate; `/feedback` closes the loop into DynamoDB.
 ```bash
 cd infra && docker compose up -d          # DynamoDB Local, Qdrant, Prometheus, Grafana, Langfuse (10 containers)
 make bootstrap-dynamodb                    # creates documents/chunks/feedback_events tables — idempotent
+make seed-prompts                          # creates the prompts in Langfuse (optional: without it, prompts come from code)
 cd .. && uv run ingest                     # populates DynamoDB + Qdrant from data/sample_docs/ — idempotent, hash-diffed
 uv run rag-api                             # spawns mcp_retrieval_server itself as a stdio subprocess
 cd apps/web && npm install && npm run dev  # http://localhost:5173
@@ -161,7 +162,7 @@ npm test             # Vitest, no live services needed
 npm run test:e2e     # Playwright, needs the full live stack (see §2) running first
 ```
 
-Backend: **116 tests**, 52 source files, `ruff`/`mypy` clean. Frontend:
+Backend: **124 tests**, 53 source files, `ruff`/`mypy` clean. Frontend:
 **8 Vitest tests** (3 files) + **2 Playwright e2e tests**, both verified
 passing live against the real stack as of Stage 5 — one exercises the happy
 path (grounded answer, citations, latency, Yes feedback), the other exercises

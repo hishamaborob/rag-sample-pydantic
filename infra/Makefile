@@ -1,4 +1,4 @@
-.PHONY: up down logs ps reset bootstrap-dynamodb eval
+.PHONY: up down logs ps reset bootstrap-dynamodb seed-prompts eval
 
 up:
 	docker compose -f docker-compose.yml up -d
@@ -18,6 +18,14 @@ reset:
 
 bootstrap-dynamodb:
 	cd .. && uv run --group infra python infra/dynamodb/bootstrap_tables.py
+
+# Creates the prompts in Langfuse. Never overwrites ones that already exist.
+seed-prompts:
+	cd .. && \
+	LANGFUSE_HOST=http://localhost:3000 \
+	LANGFUSE_PUBLIC_KEY=$$(grep '^LANGFUSE_INIT_PROJECT_PUBLIC_KEY=' infra/langfuse.env | cut -d= -f2) \
+	LANGFUSE_SECRET_KEY=$$(grep '^LANGFUSE_INIT_PROJECT_SECRET_KEY=' infra/langfuse.env | cut -d= -f2) \
+	uv run --group infra python infra/seed_langfuse_prompts.py
 
 # Runs `uv run eval`, auto-injecting the LANGFUSE_* vars from langfuse.env
 # so scores actually land in the self-hosted instance without you having to

@@ -25,6 +25,7 @@ from providers import (
     FastEmbedEmbeddingProvider,
     QdrantVectorStore,
     Settings,
+    StaticPromptProvider,
     build_dynamo_resource,
     build_qdrant_client,
     connect_stdio,
@@ -79,7 +80,9 @@ async def test_rag_api_answers_via_real_mcp_subprocess() -> None:
     await _seed()
 
     access = AccessContext(user_id="u1", role="engineering")
-    agent = build_orchestrator_agent(build_model(use_mock=True), output_retries=2)
+    agent = build_orchestrator_agent(
+        build_model(use_mock=True), StaticPromptProvider(), output_retries=2
+    )
 
     async with connect_stdio(
         env_overrides={

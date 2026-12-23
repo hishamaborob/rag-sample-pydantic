@@ -31,6 +31,7 @@ from providers import (
     InMemoryTTLCache,
     Settings,
     build_dynamo_resource,
+    build_prompt_provider,
     connect_stdio,
 )
 from providers import build_pydantic_ai_model as build_model
@@ -127,6 +128,7 @@ def main() -> None:
                     base_url=settings.ollama_base_url,
                     model_name=settings.ollama_generation_model,
                 ),
+                build_prompt_provider(settings),
                 output_retries=settings.generation_output_retries,
             )
             dynamo = build_dynamo_resource(settings)

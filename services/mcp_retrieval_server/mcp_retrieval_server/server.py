@@ -24,6 +24,7 @@ from providers import (
     Settings,
     build_dynamo_resource,
     build_embedding_provider,
+    build_prompt_provider,
     build_qdrant_client,
 )
 
@@ -66,7 +67,9 @@ def build_tools(settings: Settings | None = None) -> RetrievalTools:
     return RetrievalTools(
         document_repo=document_repo,
         search_engine=search_engine,
-        query_rewrite_agent=build_query_rewrite_agent(rewrite_model),
+        query_rewrite_agent=build_query_rewrite_agent(
+            rewrite_model, build_prompt_provider(settings)
+        ),
     )
 
 

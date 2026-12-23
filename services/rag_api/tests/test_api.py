@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 
 from contracts import ChunkRecord, DocumentRecord, RetrievedChunk
 from fastapi.testclient import TestClient
-from providers import Settings
+from providers import Settings, StaticPromptProvider
 from providers import build_pydantic_ai_model as build_model
 from rag_api.agent import build_orchestrator_agent
 from rag_api.main import create_app
@@ -33,7 +33,9 @@ def test_query_endpoint_returns_structured_rag_answer(
     fake_client = FakeRetrievalClient(
         documents=[DOCUMENT], search_results=[RetrievedChunk(chunk=CHUNK, dense_score=0.9)]
     )
-    agent = build_orchestrator_agent(build_model(use_mock=True), output_retries=2)
+    agent = build_orchestrator_agent(
+        build_model(use_mock=True), StaticPromptProvider(), output_retries=2
+    )
     app = create_app(agent, fake_client, FakeFeedbackRepository(), SETTINGS)
 
     with TestClient(app) as http_client:
@@ -53,7 +55,9 @@ def test_query_endpoint_returns_structured_rag_answer(
 
 
 def test_query_endpoint_rejects_unknown_role(FakeRetrievalClient, FakeFeedbackRepository) -> None:
-    agent = build_orchestrator_agent(build_model(use_mock=True), output_retries=2)
+    agent = build_orchestrator_agent(
+        build_model(use_mock=True), StaticPromptProvider(), output_retries=2
+    )
     app = create_app(agent, FakeRetrievalClient(), FakeFeedbackRepository(), SETTINGS)
 
     with TestClient(app) as http_client:
@@ -65,7 +69,9 @@ def test_query_endpoint_rejects_unknown_role(FakeRetrievalClient, FakeFeedbackRe
 
 
 def test_feedback_endpoint_persists_event(FakeRetrievalClient, FakeFeedbackRepository) -> None:
-    agent = build_orchestrator_agent(build_model(use_mock=True), output_retries=2)
+    agent = build_orchestrator_agent(
+        build_model(use_mock=True), StaticPromptProvider(), output_retries=2
+    )
     feedback_repo = FakeFeedbackRepository()
     app = create_app(agent, FakeRetrievalClient(), feedback_repo, SETTINGS)
 
@@ -89,7 +95,9 @@ def test_feedback_endpoint_persists_event(FakeRetrievalClient, FakeFeedbackRepos
 def test_metrics_endpoint_exposes_prometheus_text(
     FakeRetrievalClient, FakeFeedbackRepository
 ) -> None:
-    agent = build_orchestrator_agent(build_model(use_mock=True), output_retries=2)
+    agent = build_orchestrator_agent(
+        build_model(use_mock=True), StaticPromptProvider(), output_retries=2
+    )
     app = create_app(agent, FakeRetrievalClient(), FakeFeedbackRepository(), SETTINGS)
 
     with TestClient(app) as http_client:
@@ -107,7 +115,9 @@ def _post_query_with(top_k: int | None, FakeRetrievalClient, FakeFeedbackReposit
     fake_client = FakeRetrievalClient(
         documents=[DOCUMENT], search_results=[RetrievedChunk(chunk=CHUNK, dense_score=0.9)]
     )
-    agent = build_orchestrator_agent(build_model(use_mock=True), output_retries=2)
+    agent = build_orchestrator_agent(
+        build_model(use_mock=True), StaticPromptProvider(), output_retries=2
+    )
     app = create_app(agent, fake_client, FakeFeedbackRepository(), SETTINGS)
     body = {"query": "q", "user_id": "u1", "role": "engineering"}
     if top_k is not None:
