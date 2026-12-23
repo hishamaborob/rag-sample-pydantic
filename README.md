@@ -88,7 +88,7 @@ ask() {
 ask "What does policy POL-FIN-409 say about submitting expenses?" employee
 ```
 
-**Check:** `sources` includes `finance/expense_policy.md`, and `latency_ms` shows the time per step. Searching for an exact code like this is where keyword search helps, because search by meaning alone tends to miss codes.
+**Check:** `sources` includes `finance/expense_policy.md`, and `latency_ms` shows the time per step. The project searches by meaning and by keyword together. Keyword search is there for exact codes like this one, though in a document set this small, search by meaning usually finds them too.
 
 ### 2. Access control
 
@@ -260,3 +260,7 @@ Each part has a guide that explains why it's built this way:
 - [Cheat sheet](docs/04-refresher-cheatsheet.md): the whole project on one page
 
 The original requirements are in [`Project_Prompt.md`](Project_Prompt.md).
+
+## License
+
+[MIT](LICENSE)
