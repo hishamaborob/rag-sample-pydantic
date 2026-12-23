@@ -30,6 +30,16 @@ Stage 6a (Config Consolidation) of the RAG sample project.
   the literal "chunks" instead of reading QDRANT_COLLECTION like every
   other caller - harmless today only because "chunks" is also the
   default
+- Settings loads .env automatically (env_file=".env", repo-root-relative)
+  with extra="ignore" (.env.example documents a few vars no field reads:
+  QDRANT_API_KEY, PROMETHEUS_URL, GRAFANA_URL) - pydantic-settings'
+  precedence (real env vars > .env file > field defaults) means a fresh
+  clone with no .env still runs against local defaults, copying
+  .env.example to .env and editing it needs no exports, and a deployed
+  environment can just set real env vars with no .env file at all, all
+  through the same unmodified Settings() call. Verified directly: copied
+  .env.example to .env, confirmed Settings() picked it up with nothing
+  exported, confirmed a real exported env var still overrides .env
 - Update every call site (rag_api/main.py, mcp_retrieval_server/server.py,
   ingestion_governance/cli.py, eval_runner/cli.py) to build one
   Settings() at process start instead of scattered os.environ.get(...)

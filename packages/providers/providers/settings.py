@@ -9,12 +9,24 @@ DynamoDB connection block/`USE_MOCK_LLM` were each re-read with
 reading `QDRANT_COLLECTION` like every other caller, fixed by this change).
 One `Settings()` per process, built once at startup, replaces all of that.
 
-Deliberately does *not* load a `.env` file (no `env_file=` below) — this
-project's services have never auto-loaded one (only
-`infra/dynamodb/bootstrap_tables.py` does, via `python-dotenv`), relying
-instead on the shell/Makefile exporting real env vars before launch (see
-`infra/Makefile`'s `eval` target). Keeping that as-is avoids silently
-changing what a currently-running setup picks up.
+Loads `.env` (repo root, since every `uv run ...`/`pytest` invocation in this
+project runs from there) if one exists, via `env_file=".env"` below — copy
+`.env.example` to `.env`, edit it, and every service picks it up with no
+exports and no code change. A real process env var still wins over `.env`
+(pydantic-settings' own precedence: init args > env vars > `.env` file >
+field defaults below), so a deployed environment can just set real env vars
+with no `.env` file at all, and `monkeypatch.setenv`/explicit subprocess
+`env=` overrides in tests still win too — same `Settings()` call works
+unmodified in every environment. The field defaults below are the last
+resort: a fresh clone with no `.env` at all still runs, against local
+Ollama/DynamoDB-Local/Qdrant, which is deliberate for a learning project
+that should work out of the box.
+
+`extra="ignore"` because `.env.example` documents a few vars no field here
+reads (`QDRANT_API_KEY` — unused, since local Qdrant runs unauthenticated;
+`PROMETHEUS_URL`/`GRAFANA_URL` — for humans to visit, not for any service to
+read) — without it, copying `.env.example` verbatim would fail `Settings()`
+construction entirely over vars that were never this class's problem.
 """
 
 from __future__ import annotations
@@ -26,7 +38,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=None)
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     # --- LLM runtime (Ollama) ---
     ollama_base_url: str = "http://localhost:11434"

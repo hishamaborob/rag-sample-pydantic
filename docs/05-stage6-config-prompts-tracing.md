@@ -67,13 +67,40 @@ Two derived helpers live alongside it:
   because it builds a `boto3` resource (an I/O object), not a settings
   value — replaces the 3 duplicated boto3-resource-construction blocks.
 
-`Settings` is deliberately built with no `env_file=` — none of these
-services ever auto-loaded a `.env` file before (only
-`infra/dynamodb/bootstrap_tables.py` does, via `python-dotenv`); real env
-vars are exported by the shell or by `infra/Makefile`'s `eval` target. Adding
-auto-loading now would silently change what a currently-running setup picks
-up, so `Settings()` reads `os.environ` exactly like the old `os.environ.get`
-calls did — it just does it once, in one place, per field.
+`Settings` loads `.env` automatically (`env_file=".env"` in `model_config`,
+repo-root-relative since every `uv run .../pytest` invocation in this
+project runs from there) — the first version of this file deliberately
+*didn't*, reasoning that no service had ever auto-loaded `.env` before (only
+`infra/dynamodb/bootstrap_tables.py` did, via `python-dotenv`) and didn't
+want to silently change what a running setup picks up. That reasoning was
+wrong for this project's actual goal: `.env.example`'s whole premise
+("Copy to .env and adjust") implied `.env` just works, and before this fix
+it didn't — you still had to `export` every var by hand, which is the
+opposite of "runs smoothly in either environment." Fixed by enabling
+`env_file=".env"`, relying on pydantic-settings' own precedence order (init
+args > real process env vars > `.env` file > the field defaults above) so
+nothing about switching environments ever needs a code change:
+- **Fresh clone, no `.env` at all:** the field defaults above make it run
+  against local Ollama/DynamoDB-Local/Qdrant out of the box — the whole
+  point of a zero-setup learning project.
+- **Local dev with a `.env`:** copy `.env.example` → `.env`, edit values,
+  restart — no `export`s needed.
+- **A deployed/CI environment:** set real env vars (secrets manager,
+  container orchestrator, CI config) with no `.env` file present at all —
+  those win over both `.env` and the field defaults automatically.
+- **Tests:** `monkeypatch.setenv`/explicit subprocess `env=` overrides
+  (e.g. `test_cross_process_integration.py`'s `QDRANT_COLLECTION`
+  override) are real process env vars too, so they always win regardless of
+  whether the developer running the suite happens to have a local `.env`.
+
+Also added `extra="ignore"` to `model_config`: `.env.example` documents a
+few vars no `Settings` field reads at all (`QDRANT_API_KEY` — unused, since
+local Qdrant runs unauthenticated; `PROMETHEUS_URL`/`GRAFANA_URL` — URLs for
+a human to visit, not for any service to read). Without it, copying
+`.env.example` verbatim to `.env` would fail `Settings()` construction
+outright over vars that were never this class's problem — verified directly
+(`extra_forbidden` from pydantic without it, confirmed by actually
+constructing `Settings()` against a copy of `.env.example`).
 
 Every call site (`rag_api/main.py`, `mcp_retrieval_server/server.py`,
 `ingestion_governance/cli.py`'s `build_pipeline`, `eval_runner/cli.py`) now
@@ -104,6 +131,15 @@ uv run mypy packages/contracts/contracts packages/providers/providers \
 uv run pytest -m "not integration" -q     # 97 passed, 8 deselected
 uv run pytest -m integration -q           # 8 passed
 ```
+
+Also verified directly (not just inferred from pydantic-settings' docs):
+copied `.env.example` to a real `.env`, confirmed `Settings()` reads it
+(`ollama_generation_model`/`rag_api_port` matched the file) with no env vars
+exported, then confirmed a real exported `OLLAMA_GENERATION_MODEL` still
+overrides `.env`'s value, then removed the test `.env` (nothing should
+assume one exists). Re-ran the full suite after both confirmed — no `.env`
+exists in the repo during normal test runs, so this change is a no-op for
+CI/the existing test suite and purely additive for local dev.
 
 All green — **105 tests** total (103 → 105: `services/mcp_retrieval_server/tests/test_model_routing.py`,
 which tested the old `_rewrite_model_name()` directly, was replaced by
