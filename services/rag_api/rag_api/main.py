@@ -24,6 +24,7 @@ from contracts import (
     Role,
 )
 from fastapi import FastAPI, Response
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from providers import DynamoDbFeedbackRepository, InMemoryTTLCache, connect_stdio
@@ -60,6 +61,23 @@ def create_app(
     feedback_repo: FeedbackRepository,
 ) -> FastAPI:
     app = FastAPI(title="RAG API")
+
+    # apps/web (Vite dev server, default localhost:5173) is the only
+    # browser client — origins are configurable since a deployed build
+    # would be served from somewhere else entirely.
+    allowed_origins = [
+        origin.strip()
+        for origin in os.environ.get(
+            "CORS_ALLOWED_ORIGINS", "http://localhost:5173"
+        ).split(",")
+        if origin.strip()
+    ]
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=allowed_origins,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
     @app.post("/query", response_model=RAGAnswer)
     async def query(request: QueryRequest) -> RAGAnswer:

@@ -1,0 +1,231 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+body {
+  margin: 0;
+  background: #f6f7f9;
+  color: #1a1a1a;
+}
+
+.app {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 2rem 1.25rem 4rem;
+}
+
+header h1 {
+  margin-bottom: 0.25rem;
+  font-size: 1.5rem;
+}
+
+.subtitle {
+  color: #555;
+  margin-top: 0;
+}
+
+.query-form {
+  background: white;
+  border: 1px solid #e0e0e0;
+  border-radius: 8px;
+  padding: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.query-form-row {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  margin-bottom: 0.75rem;
+}
+
+.query-form-row:last-child {
+  margin-bottom: 0;
+}
+
+.query-input {
+  flex: 1;
+  padding: 0.5rem 0.75rem;
+  font-size: 1rem;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+}
+
+select,
+input[type="text"] {
+  padding: 0.4rem 0.5rem;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+}
+
+button {
+  padding: 0.5rem 1rem;
+  border: none;
+  border-radius: 6px;
+  background: #2b5fd9;
+  color: white;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:disabled {
+  background: #9aadd9;
+  cursor: default;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+}
+
+.status-line {
+  color: #555;
+}
+
+.status-error {
+  color: #b00020;
+}
+
+.answer-view {
+  background: white;
+  border: 1px solid #e0e0e0;
+  border-radius: 8px;
+  padding: 1.25rem;
+}
+
+.guardrail-banner {
+  background: #fff4e5;
+  border: 1px solid #f0b429;
+  border-radius: 6px;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.9rem;
+  margin-top: 0;
+}
+
+.answer-text {
+  font-size: 1.05rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.answer-citation-refs {
+  color: #555;
+  font-size: 0.9rem;
+}
+
+.citation-ref {
+  margin-right: 0.25rem;
+}
+
+.feedback-buttons {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 1rem 0;
+}
+
+.feedback-buttons button {
+  background: #eee;
+  color: #1a1a1a;
+  padding: 0.3rem 0.75rem;
+}
+
+.feedback-done {
+  color: #1a7a3c;
+  font-weight: 600;
+}
+
+.feedback-error {
+  color: #b00020;
+}
+
+.chunk-inspector,
+.latency-waterfall {
+  margin-top: 1.5rem;
+  border-top: 1px solid #eee;
+  padding-top: 1rem;
+}
+
+.chunk-inspector h3,
+.latency-waterfall h3 {
+  font-size: 0.95rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #555;
+}
+
+.chunk-inspector ol {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.chunk-card {
+  background: #fafafa;
+  border: 1px solid #eee;
+  border-radius: 6px;
+  padding: 0.6rem 0.75rem;
+}
+
+.chunk-card-header {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.85rem;
+  color: #555;
+  margin-bottom: 0.3rem;
+}
+
+.chunk-snippet {
+  margin: 0 0 0.3rem;
+  font-size: 0.92rem;
+}
+
+.chunk-ids {
+  margin: 0;
+  font-size: 0.75rem;
+  color: #888;
+}
+
+.latency-row {
+  display: grid;
+  grid-template-columns: 11rem 1fr 5rem;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.4rem;
+  font-size: 0.85rem;
+}
+
+.latency-waterfall ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.latency-bar-track {
+  background: #eee;
+  border-radius: 4px;
+  height: 0.75rem;
+  overflow: hidden;
+}
+
+.latency-bar-fill {
+  background: #2b5fd9;
+  height: 100%;
+}
+
+.latency-value {
+  text-align: right;
+  color: #555;
+}
+
+.latency-total {
+  font-weight: 600;
+  margin-top: 0.5rem;
+}
