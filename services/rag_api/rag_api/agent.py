@@ -36,8 +36,6 @@ from .metrics import (
     STAGE_LATENCY_SECONDS,
 )
 
-MAX_CITATIONS = 5
-RETRIEVAL_TOP_K = 5
 # Not a security guardrail like the input/output ones — an outcome flag for
 # when the model's final response never validated against AgentAnswer even
 # after PydanticAI's retries, so answer_question degrades to a canned
@@ -66,6 +64,7 @@ class AgentAnswer(BaseModel):
 class AgentDeps:
     access: AccessContext
     retrieval_client: RetrievalClient
+    top_k: int
     retrieved_chunks: list[RetrievedChunk] = field(default_factory=list)
     # Accumulated across every search_knowledge_base tool call the agent
     # makes during one agent.run() — lets answer_question isolate "time
@@ -74,22 +73,22 @@ class AgentDeps:
     retrieval_ms_total: float = 0.0
 
 
-def build_orchestrator_agent(model: Model) -> Agent[AgentDeps, AgentAnswer]:
+def build_orchestrator_agent(model: Model, *, output_retries: int) -> Agent[AgentDeps, AgentAnswer]:
     agent: Agent[AgentDeps, AgentAnswer] = Agent(
         model,
         deps_type=AgentDeps,
         output_type=AgentAnswer,
         system_prompt=_SYSTEM_PROMPT,
-        # Default is 1 retry; a real model occasionally needs a second nudge
+        # PydanticAI's own default is 1 retry; a real model occasionally needs a second nudge
         # (see the except UnexpectedModelBehavior clause below for what
         # happens if it still doesn't comply after that).
-        retries={"output": 2},
+        retries={"output": output_retries},
     )
 
     @agent.tool
     async def search_knowledge_base(ctx: RunContext[AgentDeps], query: str) -> str:
         """Search the internal AcmeCorp knowledge base for passages relevant to `query`."""
-        request = RetrievalRequest(query=query, access=ctx.deps.access, top_k=RETRIEVAL_TOP_K)
+        request = RetrievalRequest(query=query, access=ctx.deps.access, top_k=ctx.deps.top_k)
         start = time.perf_counter()
         results = await ctx.deps.retrieval_client.search_knowledge_base(request)
         ctx.deps.retrieval_ms_total += (time.perf_counter() - start) * 1000
@@ -102,14 +101,14 @@ def build_orchestrator_agent(model: Model) -> Agent[AgentDeps, AgentAnswer]:
 
 
 async def _build_citations(
-    retrieval_client: RetrievalClient, chunks: list[RetrievedChunk]
+    retrieval_client: RetrievalClient, chunks: list[RetrievedChunk], max_citations: int
 ) -> list[Citation]:
     citations: list[Citation] = []
     seen_chunk_ids: set[str] = set()
     source_path_cache: dict[str, str] = {}
 
     for retrieved in chunks:
-        if retrieved.chunk.chunk_id in seen_chunk_ids or len(citations) >= MAX_CITATIONS:
+        if retrieved.chunk.chunk_id in seen_chunk_ids or len(citations) >= max_citations:
             continue
         seen_chunk_ids.add(retrieved.chunk.chunk_id)
 
@@ -138,6 +137,9 @@ async def answer_question(
     query: str,
     access: AccessContext,
     retrieval_client: RetrievalClient,
+    *,
+    top_k: int,
+    max_citations: int,
 ) -> RAGAnswer:
     answer_id = uuid.uuid4().hex
     total_start = time.perf_counter()
@@ -164,7 +166,7 @@ async def answer_question(
             },
         )
 
-    deps = AgentDeps(access=access, retrieval_client=retrieval_client)
+    deps = AgentDeps(access=access, retrieval_client=retrieval_client, top_k=top_k)
 
     agent_start = time.perf_counter()
     try:
@@ -218,7 +220,7 @@ async def answer_question(
         GUARDRAIL_BLOCKS_TOTAL.labels(guardrail="output").inc()
 
     citation_start = time.perf_counter()
-    citations = await _build_citations(retrieval_client, safe_chunks)
+    citations = await _build_citations(retrieval_client, safe_chunks, max_citations)
     citation_build_ms = (time.perf_counter() - citation_start) * 1000
 
     total_ms = (time.perf_counter() - total_start) * 1000

@@ -16,24 +16,27 @@ Run with: `uv run pytest -m integration`.
 
 from __future__ import annotations
 
-import os
 from datetime import UTC, datetime
 
-import boto3
 import pytest
 from contracts import AccessContext, ChunkRecord, DocumentRecord
 from providers import (
     DynamoDbDocumentRepository,
     FastEmbedEmbeddingProvider,
     QdrantVectorStore,
+    Settings,
+    build_dynamo_resource,
+    build_qdrant_client,
     connect_stdio,
 )
 from providers import build_pydantic_ai_model as build_model
-from qdrant_client import AsyncQdrantClient
 from rag_api.agent import answer_question, build_orchestrator_agent
 
 pytestmark = pytest.mark.integration
 
+# Ignores the developer's .env, so a customised one can't point this test's
+# writes at a non-local store. The subprocess gets the same URLs explicitly.
+_SETTINGS = Settings(_env_file=None)
 _TEST_COLLECTION = "test_rag_api_cross_process"
 _DOC_ID = "test-eng-doc"
 
@@ -59,17 +62,11 @@ async def _seed() -> None:
     """Puts the same document in both real stores — Qdrant (for retrieval) and
     DynamoDB (for the second real MCP call, get_document_metadata, that
     resolves the citation's source_path)."""
-    dynamo = boto3.resource(
-        "dynamodb",
-        endpoint_url=os.environ.get("DYNAMODB_ENDPOINT_URL", "http://localhost:8000"),
-        region_name=os.environ.get("AWS_REGION", "us-east-1"),
-        aws_access_key_id=os.environ.get("AWS_ACCESS_KEY_ID", "local"),
-        aws_secret_access_key=os.environ.get("AWS_SECRET_ACCESS_KEY", "local"),
-    )
+    dynamo = build_dynamo_resource(_SETTINGS)
     await DynamoDbDocumentRepository(dynamo.Table("documents")).put(_DOCUMENT)
 
     provider = FastEmbedEmbeddingProvider()
-    client = AsyncQdrantClient(url="http://localhost:6333")
+    client = build_qdrant_client(_SETTINGS)
     store = QdrantVectorStore(
         client, collection_name=_TEST_COLLECTION, vector_size=provider.dimension
     )
@@ -82,13 +79,15 @@ async def test_rag_api_answers_via_real_mcp_subprocess() -> None:
     await _seed()
 
     access = AccessContext(user_id="u1", role="engineering")
-    agent = build_orchestrator_agent(build_model(use_mock=True))
+    agent = build_orchestrator_agent(build_model(use_mock=True), output_retries=2)
 
     async with connect_stdio(
         env_overrides={
             "EMBEDDING_PROVIDER": "offline",
             "USE_MOCK_LLM": "true",
             "QDRANT_COLLECTION": _TEST_COLLECTION,
+            "QDRANT_URL": _SETTINGS.qdrant_url,
+            "DYNAMODB_ENDPOINT_URL": _SETTINGS.dynamodb_endpoint_url,
         }
     ) as retrieval_client:
         collections = await retrieval_client.list_accessible_collections(access)
@@ -97,6 +96,8 @@ async def test_rag_api_answers_via_real_mcp_subprocess() -> None:
             "What error code appears for a VPN handshake failure?",
             access,
             retrieval_client,
+            top_k=5,
+            max_citations=5,
         )
 
     assert "engineering" in collections

@@ -9,16 +9,8 @@ Idempotent — skips any table that already exists.
 
 from __future__ import annotations
 
-import os
-
-import boto3
 from botocore.exceptions import ClientError
-from dotenv import load_dotenv
-
-load_dotenv()
-
-ENDPOINT_URL = os.getenv("DYNAMODB_ENDPOINT_URL", "http://localhost:8000")
-REGION = os.getenv("AWS_REGION", "us-east-1")
+from providers import Settings, build_dynamo_resource
 
 TABLE_DEFINITIONS: list[dict] = [
     {
@@ -68,13 +60,7 @@ TABLE_DEFINITIONS: list[dict] = [
 
 
 def bootstrap() -> None:
-    client = boto3.client(
-        "dynamodb",
-        endpoint_url=ENDPOINT_URL,
-        region_name=REGION,
-        aws_access_key_id="local",
-        aws_secret_access_key="local",
-    )
+    client = build_dynamo_resource(Settings()).meta.client
     existing = set(client.list_tables()["TableNames"])
 
     for definition in TABLE_DEFINITIONS:

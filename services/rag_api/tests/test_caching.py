@@ -20,7 +20,7 @@ def _request(query: str, role: str = "engineering") -> RetrievalRequest:
 
 async def test_identical_query_hits_cache_and_skips_inner_call(FakeRetrievalClient) -> None:
     inner = FakeRetrievalClient(search_results=[RetrievedChunk(chunk=CHUNK, dense_score=0.9)])
-    client = CachingRetrievalClient(inner, InMemoryTTLCache())
+    client = CachingRetrievalClient(inner, InMemoryTTLCache(ttl_seconds=60.0, max_size=10))
 
     first = await client.search_knowledge_base(_request("What VPN error occurs?"))
     second = await client.search_knowledge_base(_request("  WHAT vpn error occurs?  "))
@@ -31,7 +31,7 @@ async def test_identical_query_hits_cache_and_skips_inner_call(FakeRetrievalClie
 
 async def test_different_query_misses_cache(FakeRetrievalClient) -> None:
     inner = FakeRetrievalClient(search_results=[RetrievedChunk(chunk=CHUNK, dense_score=0.9)])
-    client = CachingRetrievalClient(inner, InMemoryTTLCache())
+    client = CachingRetrievalClient(inner, InMemoryTTLCache(ttl_seconds=60.0, max_size=10))
 
     await client.search_knowledge_base(_request("question one"))
     await client.search_knowledge_base(_request("question two"))
@@ -41,7 +41,7 @@ async def test_different_query_misses_cache(FakeRetrievalClient) -> None:
 
 async def test_same_query_different_role_misses_cache(FakeRetrievalClient) -> None:
     inner = FakeRetrievalClient(search_results=[RetrievedChunk(chunk=CHUNK, dense_score=0.9)])
-    client = CachingRetrievalClient(inner, InMemoryTTLCache())
+    client = CachingRetrievalClient(inner, InMemoryTTLCache(ttl_seconds=60.0, max_size=10))
 
     await client.search_knowledge_base(_request("same question", role="engineering"))
     await client.search_knowledge_base(_request("same question", role="finance"))
@@ -50,7 +50,7 @@ async def test_same_query_different_role_misses_cache(FakeRetrievalClient) -> No
 
 
 async def test_ttl_cache_expires_immediately_with_non_positive_ttl() -> None:
-    cache = InMemoryTTLCache(ttl_seconds=-1.0)
+    cache = InMemoryTTLCache(ttl_seconds=-1.0, max_size=10)
     await cache.set("k", [RetrievedChunk(chunk=CHUNK, dense_score=0.9)])
 
     assert await cache.get("k") is None

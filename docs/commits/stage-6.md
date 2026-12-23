@@ -71,3 +71,42 @@ unchanged - this checkpoint is pure deduplication.
 
 Co-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>
 ```
+
+### 6a follow-up — review fixes
+
+```
+fix: make every setting take effect from .env, remove duplicate defaults
+
+Second pass on Stage 6a. The first pass centralized env-var reads, but
+several values still ignored the configuration.
+
+- eval_runner: judge model uses the configured Ollama URL and model
+  instead of always qwen3:8b on localhost
+- ingest: --embedding-provider defaults to EMBEDDING_PROVIDER, so
+  ingestion and search can't silently use different vector dimensions
+- langfuse_logger: takes Settings, so keys in .env work
+- LANGFUSE_HOST defaults to the self-hosted instance, matching
+  .env.example, so keys without a host never send data to the cloud
+- POST /query: top_k now reaches retrieval (1-50, default
+  RETRIEVAL_TOP_K=5). It was accepted but ignored, so eval's top_k=10
+  was generating from 5 chunks. Out-of-range values return 422
+- QDRANT_API_KEY is passed to the Qdrant client
+- Adapter constructors no longer carry their own defaults; Settings is
+  the only copy and a missing argument is an error
+- New settings: RETRIEVAL_TOP_K, MAX_CITATIONS,
+  GENERATION_OUTPUT_RETRIES, OLLAMA_EMBEDDING_TIMEOUT_SECONDS,
+  EVAL_HTTP_TIMEOUT_SECONDS, LANGFUSE_TIMEOUT_SECONDS
+- EMBEDDING_PROVIDER accepts only "ollama" or "offline"
+- bootstrap_tables.py uses Settings; drop python-dotenv, and drop
+  boto3 from mcp_retrieval_server, which no longer imports it
+- Tests ignore the developer's .env, and a new test keeps
+  .env.example and the Settings defaults in sync
+
+Verified: ruff and mypy clean, 116 tests passing (108 + 8 integration),
+unit suite also passing with a deliberately conflicting .env.
+Live run configured only by .env: /query with top_k=10 and
+MAX_CITATIONS=8 returned 8 citations, eval --with-generation scored a
+case. Langfuse wasn't running, so score delivery was not re-tested.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+```

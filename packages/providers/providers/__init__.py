@@ -5,7 +5,12 @@ from .embeddings.sparse_offline import FastEmbedSparseEmbeddingProvider
 from .mcp_client import McpRetrievalClient, McpToolError, connect_stdio
 from .pydantic_ai_model import build_pydantic_ai_model
 from .rerankers.cross_encoder import CrossEncoderReranker
-from .settings import Settings, build_dynamo_resource
+from .settings import (
+    Settings,
+    build_dynamo_resource,
+    build_embedding_provider,
+    build_qdrant_client,
+)
 from .storage.dynamodb import (
     DynamoDbChunkRepository,
     DynamoDbDocumentRepository,
@@ -27,6 +32,8 @@ __all__ = [
     "QdrantVectorStore",
     "Settings",
     "build_dynamo_resource",
+    "build_embedding_provider",
     "build_pydantic_ai_model",
+    "build_qdrant_client",
     "connect_stdio",
 ]

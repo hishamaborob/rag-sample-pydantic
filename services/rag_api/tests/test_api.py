@@ -2,9 +2,12 @@ from datetime import UTC, datetime
 
 from contracts import ChunkRecord, DocumentRecord, RetrievedChunk
 from fastapi.testclient import TestClient
+from providers import Settings
 from providers import build_pydantic_ai_model as build_model
 from rag_api.agent import build_orchestrator_agent
 from rag_api.main import create_app
+
+SETTINGS = Settings(_env_file=None, retrieval_top_k=3)
 
 CHUNK = ChunkRecord(
     chunk_id="eng-doc-0",
@@ -30,8 +33,8 @@ def test_query_endpoint_returns_structured_rag_answer(
     fake_client = FakeRetrievalClient(
         documents=[DOCUMENT], search_results=[RetrievedChunk(chunk=CHUNK, dense_score=0.9)]
     )
-    agent = build_orchestrator_agent(build_model(use_mock=True))
-    app = create_app(agent, fake_client, FakeFeedbackRepository())
+    agent = build_orchestrator_agent(build_model(use_mock=True), output_retries=2)
+    app = create_app(agent, fake_client, FakeFeedbackRepository(), SETTINGS)
 
     with TestClient(app) as http_client:
         response = http_client.post(
@@ -50,8 +53,8 @@ def test_query_endpoint_returns_structured_rag_answer(
 
 
 def test_query_endpoint_rejects_unknown_role(FakeRetrievalClient, FakeFeedbackRepository) -> None:
-    agent = build_orchestrator_agent(build_model(use_mock=True))
-    app = create_app(agent, FakeRetrievalClient(), FakeFeedbackRepository())
+    agent = build_orchestrator_agent(build_model(use_mock=True), output_retries=2)
+    app = create_app(agent, FakeRetrievalClient(), FakeFeedbackRepository(), SETTINGS)
 
     with TestClient(app) as http_client:
         response = http_client.post(
@@ -62,9 +65,9 @@ def test_query_endpoint_rejects_unknown_role(FakeRetrievalClient, FakeFeedbackRe
 
 
 def test_feedback_endpoint_persists_event(FakeRetrievalClient, FakeFeedbackRepository) -> None:
-    agent = build_orchestrator_agent(build_model(use_mock=True))
+    agent = build_orchestrator_agent(build_model(use_mock=True), output_retries=2)
     feedback_repo = FakeFeedbackRepository()
-    app = create_app(agent, FakeRetrievalClient(), feedback_repo)
+    app = create_app(agent, FakeRetrievalClient(), feedback_repo, SETTINGS)
 
     with TestClient(app) as http_client:
         response = http_client.post(
@@ -86,8 +89,8 @@ def test_feedback_endpoint_persists_event(FakeRetrievalClient, FakeFeedbackRepos
 def test_metrics_endpoint_exposes_prometheus_text(
     FakeRetrievalClient, FakeFeedbackRepository
 ) -> None:
-    agent = build_orchestrator_agent(build_model(use_mock=True))
-    app = create_app(agent, FakeRetrievalClient(), FakeFeedbackRepository())
+    agent = build_orchestrator_agent(build_model(use_mock=True), output_retries=2)
+    app = create_app(agent, FakeRetrievalClient(), FakeFeedbackRepository(), SETTINGS)
 
     with TestClient(app) as http_client:
         http_client.post(
@@ -98,3 +101,38 @@ def test_metrics_endpoint_exposes_prometheus_text(
     assert response.status_code == 200
     assert "rag_e2e_latency_seconds" in response.text
     assert "rag_stage_latency_seconds" in response.text
+
+
+def _post_query_with(top_k: int | None, FakeRetrievalClient, FakeFeedbackRepository):
+    fake_client = FakeRetrievalClient(
+        documents=[DOCUMENT], search_results=[RetrievedChunk(chunk=CHUNK, dense_score=0.9)]
+    )
+    agent = build_orchestrator_agent(build_model(use_mock=True), output_retries=2)
+    app = create_app(agent, fake_client, FakeFeedbackRepository(), SETTINGS)
+    body = {"query": "q", "user_id": "u1", "role": "engineering"}
+    if top_k is not None:
+        body["top_k"] = top_k
+    with TestClient(app) as http_client:
+        response = http_client.post("/query", json=body)
+    return response, fake_client
+
+
+def test_query_top_k_reaches_retrieval(FakeRetrievalClient, FakeFeedbackRepository) -> None:
+    _, client = _post_query_with(10, FakeRetrievalClient, FakeFeedbackRepository)
+
+    assert {request.top_k for request in client.search_requests} == {10}
+
+
+def test_query_without_top_k_uses_configured_default(
+    FakeRetrievalClient, FakeFeedbackRepository
+) -> None:
+    _, client = _post_query_with(None, FakeRetrievalClient, FakeFeedbackRepository)
+
+    assert {request.top_k for request in client.search_requests} == {3}
+
+
+def test_query_rejects_out_of_range_top_k(FakeRetrievalClient, FakeFeedbackRepository) -> None:
+    response, client = _post_query_with(51, FakeRetrievalClient, FakeFeedbackRepository)
+
+    assert response.status_code == 422
+    assert client.search_call_count == 0

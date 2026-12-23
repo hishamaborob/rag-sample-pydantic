@@ -12,7 +12,6 @@ from __future__ import annotations
 from contracts import (
     AccessContext,
     DocumentRecord,
-    EmbeddingProvider,
     RetrievalRequest,
     RetrievedChunk,
 )
@@ -20,14 +19,13 @@ from mcp.server.mcpserver import MCPServer
 from providers import (
     CrossEncoderReranker,
     DynamoDbDocumentRepository,
-    FastEmbedEmbeddingProvider,
     FastEmbedSparseEmbeddingProvider,
-    OllamaEmbeddingProvider,
     QdrantVectorStore,
     Settings,
     build_dynamo_resource,
+    build_embedding_provider,
+    build_qdrant_client,
 )
-from qdrant_client import AsyncQdrantClient
 
 from .retrieval.hybrid_search import HybridSearchEngine
 from .retrieval.query_rewriter import build_model, build_query_rewrite_agent
@@ -39,18 +37,9 @@ def build_tools(settings: Settings | None = None) -> RetrievalTools:
     dynamo = build_dynamo_resource(settings)
     document_repo = DynamoDbDocumentRepository(dynamo.Table("documents"))
 
-    embedding_provider: EmbeddingProvider
-    if settings.embedding_provider == "ollama":
-        embedding_provider = OllamaEmbeddingProvider(
-            base_url=settings.ollama_base_url,
-            model=settings.ollama_embedding_model,
-        )
-    else:
-        embedding_provider = FastEmbedEmbeddingProvider()
-
-    qdrant_client = AsyncQdrantClient(url=settings.qdrant_url)
+    embedding_provider = build_embedding_provider(settings)
     vector_store = QdrantVectorStore(
-        qdrant_client,
+        build_qdrant_client(settings),
         collection_name=settings.qdrant_collection,
         vector_size=embedding_provider.dimension,
     )

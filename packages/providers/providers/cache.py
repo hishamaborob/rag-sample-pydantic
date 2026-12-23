@@ -13,14 +13,9 @@ from collections import OrderedDict
 
 from contracts import RetrievedChunk
 
-DEFAULT_TTL_SECONDS = 300.0
-DEFAULT_MAX_SIZE = 256
-
 
 class InMemoryTTLCache:
-    def __init__(
-        self, ttl_seconds: float = DEFAULT_TTL_SECONDS, max_size: int = DEFAULT_MAX_SIZE
-    ) -> None:
+    def __init__(self, ttl_seconds: float, max_size: int) -> None:
         self._ttl = ttl_seconds
         self._max_size = max_size
         self._store: OrderedDict[str, tuple[float, list[RetrievedChunk]]] = OrderedDict()

@@ -22,6 +22,7 @@ from providers import (
     FastEmbedEmbeddingProvider,
     FastEmbedSparseEmbeddingProvider,
     QdrantVectorStore,
+    Settings,
 )
 from qdrant_client import AsyncQdrantClient
 
@@ -76,7 +77,7 @@ async def seeded_engine() -> AsyncIterator[HybridSearchEngine]:
         vector_store=store,
         embedding_provider=dense,
         sparse_embedding_provider=sparse,
-        reranker=CrossEncoderReranker(),
+        reranker=CrossEncoderReranker(Settings(_env_file=None).reranker_model),
     )
     try:
         yield engine

@@ -1469,7 +1469,6 @@ name = "mcp-retrieval-server"
 version = "0.1.0"
 source = { editable = "services/mcp_retrieval_server" }
 dependencies = [
-    { name = "boto3" },
     { name = "mcp" },
     { name = "pydantic-ai-slim", extra = ["openai"] },
     { name = "rag-contracts" },
@@ -1478,7 +1477,6 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "boto3", specifier = ">=1.35" },
     { name = "mcp", specifier = ">=1.2" },
     { name = "pydantic-ai-slim", extras = ["openai"], specifier = ">=0.0.30" },
     { name = "rag-contracts", editable = "packages/contracts" },
@@ -2663,7 +2661,6 @@ dev = [
 ]
 infra = [
     { name = "boto3" },
-    { name = "python-dotenv" },
 ]
 
 [package.metadata]
@@ -2685,10 +2682,7 @@ dev = [
     { name = "ruff", specifier = ">=0.7" },
     { name = "types-pyyaml", specifier = ">=6.0.12.20261217" },
 ]
-infra = [
-    { name = "boto3", specifier = ">=1.35" },
-    { name = "python-dotenv", specifier = ">=1.0" },
-]
+infra = [{ name = "boto3", specifier = ">=1.35" }]
 
 [[package]]
 name = "referencing"

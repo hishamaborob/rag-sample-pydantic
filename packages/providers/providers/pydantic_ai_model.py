@@ -19,18 +19,17 @@ from pydantic_ai.providers.openai import OpenAIProvider
 
 os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 
-DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434"
-DEFAULT_OLLAMA_MODEL = "qwen3:8b"
-
 
 def build_pydantic_ai_model(
     *,
-    use_mock: bool = True,
-    base_url: str = DEFAULT_OLLAMA_BASE_URL,
-    model_name: str = DEFAULT_OLLAMA_MODEL,
+    use_mock: bool,
+    base_url: str | None = None,
+    model_name: str | None = None,
 ) -> Model:
     if use_mock:
         return TestModel()
+    if base_url is None or model_name is None:
+        raise ValueError("base_url and model_name are required when use_mock is False")
     return OpenAIChatModel(
         model_name, provider=OpenAIProvider(base_url=f"{base_url}/v1", api_key="ollama")
     )

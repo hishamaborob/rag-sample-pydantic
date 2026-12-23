@@ -11,13 +11,11 @@ from __future__ import annotations
 from contracts import RetrievedChunk
 from sentence_transformers import CrossEncoder
 
-DEFAULT_MODEL_NAME = "cross-encoder/ms-marco-MiniLM-L-6-v2"
-
 
 class CrossEncoderReranker:
     """Satisfies the Reranker Protocol via a local sentence-transformers model."""
 
-    def __init__(self, model_name: str = DEFAULT_MODEL_NAME) -> None:
+    def __init__(self, model_name: str) -> None:
         self._model = CrossEncoder(model_name)
 
     def rerank(self, query: str, chunks: list[RetrievedChunk]) -> list[RetrievedChunk]:

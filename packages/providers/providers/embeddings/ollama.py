@@ -9,16 +9,14 @@ from __future__ import annotations
 
 import httpx
 
-DEFAULT_BASE_URL = "http://localhost:11434"
-DEFAULT_MODEL = "embeddinggemma"
-
 
 class OllamaEmbeddingProvider:
     """Calls Ollama's `/api/embed` endpoint; satisfies the EmbeddingProvider Protocol."""
 
-    def __init__(self, base_url: str = DEFAULT_BASE_URL, model: str = DEFAULT_MODEL) -> None:
+    def __init__(self, base_url: str, model: str, timeout_seconds: float) -> None:
         self._base_url = base_url.rstrip("/")
         self._model = model
+        self._timeout = timeout_seconds
         self._dimension = len(self._embed_sync(["dimension probe"])[0])
 
     @property
@@ -26,7 +24,7 @@ class OllamaEmbeddingProvider:
         return self._dimension
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
-        async with httpx.AsyncClient(timeout=60) as client:
+        async with httpx.AsyncClient(timeout=self._timeout) as client:
             response = await client.post(
                 f"{self._base_url}/api/embed",
                 json={"model": self._model, "input": texts},
@@ -35,7 +33,7 @@ class OllamaEmbeddingProvider:
             return list(response.json()["embeddings"])
 
     def _embed_sync(self, texts: list[str]) -> list[list[float]]:
-        with httpx.Client(timeout=60) as client:
+        with httpx.Client(timeout=self._timeout) as client:
             response = client.post(
                 f"{self._base_url}/api/embed",
                 json={"model": self._model, "input": texts},

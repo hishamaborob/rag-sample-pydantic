@@ -50,13 +50,13 @@ fixing before adding *more* config surface (prompts, tracing) on top of it.
 A single `pydantic_settings.BaseSettings` subclass,
 `packages/providers/providers/settings.py`, now owns every one of these env
 vars as a typed field (`ollama_base_url`, `ollama_generation_model`,
-`use_mock_llm`, `dynamodb_endpoint_url`, `qdrant_collection`, ... — 23 fields
-total, one per env var in `.env.example`). `pydantic-settings`'s default
+`use_mock_llm`, `dynamodb_endpoint_url`, `qdrant_collection`, ... — one per
+env var in `.env.example`, enforced by a test, see §1.3). `pydantic-settings`'s default
 behavior — an env var named like the field, uppercased — already matches
 every key this project was reading by hand, so no field needed an explicit
 alias.
 
-Two derived helpers live alongside it:
+A few derived helpers live alongside it:
 - `effective_rewrite_model` (a property) replaces
   `mcp_retrieval_server/server.py`'s old `_rewrite_model_name()` — "use
   `OLLAMA_REWRITE_MODEL` if set, else fall back to the generation model."
@@ -66,6 +66,8 @@ Two derived helpers live alongside it:
 - `build_dynamo_resource(settings)` is a plain function, not a method,
   because it builds a `boto3` resource (an I/O object), not a settings
   value — replaces the 3 duplicated boto3-resource-construction blocks.
+  `build_qdrant_client` and `build_embedding_provider` do the same for the
+  client and embedder that ingestion and search must build identically.
 
 `Settings` loads `.env` automatically (`env_file=".env"` in `model_config`,
 repo-root-relative since every `uv run .../pytest` invocation in this
@@ -93,14 +95,10 @@ nothing about switching environments ever needs a code change:
   override) are real process env vars too, so they always win regardless of
   whether the developer running the suite happens to have a local `.env`.
 
-Also added `extra="ignore"` to `model_config`: `.env.example` documents a
-few vars no `Settings` field reads at all (`QDRANT_API_KEY` — unused, since
-local Qdrant runs unauthenticated; `PROMETHEUS_URL`/`GRAFANA_URL` — URLs for
-a human to visit, not for any service to read). Without it, copying
-`.env.example` verbatim to `.env` would fail `Settings()` construction
-outright over vars that were never this class's problem — verified directly
-(`extra_forbidden` from pydantic without it, confirmed by actually
-constructing `Settings()` against a copy of `.env.example`).
+`extra="ignore"` is there because `.env.example` also documents
+`PROMETHEUS_URL`/`GRAFANA_URL`, which are for a human to visit and not for
+any service to read. Without it, copying `.env.example` to `.env` would make
+`Settings()` fail on them.
 
 Every call site (`rag_api/main.py`, `mcp_retrieval_server/server.py`,
 `ingestion_governance/cli.py`'s `build_pipeline`, `eval_runner/cli.py`) now
@@ -110,51 +108,62 @@ of re-reading `os.environ.get(key, default)` inline. `services/rag_api/rag_api/m
 parameter (defaulting to `Settings()`) so tests that don't care about config
 don't need to pass one.
 
-**What deliberately did *not* move yet:** `eval_runner/langfuse_logger.py`
-still reads `LANGFUSE_HOST`/`LANGFUSE_PUBLIC_KEY`/`LANGFUSE_SECRET_KEY` via
-plain `os.environ.get`, even though `Settings` already has those three
-fields. It's folded into the tracing work instead (§3), since that's where
-Langfuse's config story gets touched again anyway — no reason to migrate it
-twice.
+### 1.2.1 What a second review found
+
+The first version of this checkpoint passed every test and still wasn't
+done. Centralizing the *reads* is not the same as making the config take
+effect, and these gaps were all invisible while every value was the default:
+
+| Gap | Consequence | Fix |
+|---|---|---|
+| Eval's judge model was built with only `use_mock` | Judges always used `qwen3:8b` on localhost, whatever was configured | Pass URL and model from `Settings` |
+| `ingest --embedding-provider` defaulted to `ollama` | `EMBEDDING_PROVIDER=offline` gave 768-dim ingestion and 384-dim search | Flag defaults to the setting |
+| `langfuse_logger.py` read `os.environ` | Keys in `.env` were ignored | Takes `Settings` |
+| Langfuse host defaulted to the cloud | Keys without a host would send scores off the machine | Defaults to the self-hosted instance |
+| `/query` accepted `top_k` but always retrieved 5 | Eval asked for 10 and scored answers built from 5 | Request value is used, else `RETRIEVAL_TOP_K` |
+| `QDRANT_API_KEY` was documented but unused | A secured Qdrant couldn't be used | Passed to the client |
+| Tests read the developer's `.env` | A customised `.env` broke the suite | Tests pass `_env_file=None` |
+
+**The lesson: a default argument is a hidden second copy of your config.**
+The judge bug happened because `build_pydantic_ai_model` had its own default
+URL and model, so forgetting to pass them looked fine. Those adapter defaults
+are gone. The arguments are required, and forgetting one is now an error.
+
+`MAX_CITATIONS`, `GENERATION_OUTPUT_RETRIES` and the timeouts are settings
+too. Constants internal to one algorithm, such as the hybrid-search
+over-fetch multipliers, stay next to the code they tune: they don't vary by
+environment.
+
+Raising `top_k` gives the model more context, but the RAG Triad judges only
+see the returned citations, so `MAX_CITATIONS` still limits what they score.
+Generation scores from before this fix aren't comparable with later ones.
 
 ### 1.3 Verification
 
 ```bash
-# Zero leftover inline os.environ.get calls outside settings.py (and the
-# one deliberately-deferred langfuse_logger.py — see above)
-grep -rn "os\.environ" --include='*.py' packages services | grep -v /tests/
+# Only settings.py's docstring, the PydanticAI banner flag, and the
+# subprocess environment copy in mcp_client.py should remain
+grep -rnE "os\.environ|getenv" --include='*.py' packages services infra | grep -v /tests/
 
 uv run ruff check .
 uv run mypy packages/contracts/contracts packages/providers/providers \
   services/ingestion_governance/ingestion_governance services/mcp_retrieval_server/mcp_retrieval_server \
   services/rag_api/rag_api services/eval_runner/eval_runner
-uv run pytest -m "not integration" -q     # 97 passed, 8 deselected
+uv run pytest -m "not integration" -q     # 108 passed
 uv run pytest -m integration -q           # 8 passed
 ```
 
-Also verified directly (not just inferred from pydantic-settings' docs):
-copied `.env.example` to a real `.env`, confirmed `Settings()` reads it
-(`ollama_generation_model`/`rag_api_port` matched the file) with no env vars
-exported, then confirmed a real exported `OLLAMA_GENERATION_MODEL` still
-overrides `.env`'s value, then removed the test `.env` (nothing should
-assume one exists). Re-ran the full suite after both confirmed — no `.env`
-exists in the repo during normal test runs, so this change is a no-op for
-CI/the existing test suite and purely additive for local dev.
+`test_settings.py` keeps `.env.example` honest: it fails if a setting isn't
+documented there, if an entry there has no setting, or if a value differs
+from the code default. The two Langfuse keys are the deliberate exception:
+they're unset in code, so nothing is logged until you provide them.
 
-All green — **105 tests** total (103 → 105: `services/mcp_retrieval_server/tests/test_model_routing.py`,
-which tested the old `_rewrite_model_name()` directly, was replaced by
-`packages/providers/tests/test_settings.py` testing `Settings.effective_rewrite_model`
-and `cors_allowed_origins_list`, a net +2).
-
-Live re-verification (not just unit tests): ran `uv run ingest` for real
-(12 documents processed against live DynamoDB Local + Qdrant), started
-`rag-api` for real (which spawns `mcp-retrieval-server` as a subprocess),
-sent a real `/query` request through the full stack (real Ollama `qwen3:8b`
-generation, real retrieval, real citations — got back a correct, well-cited
-PTO-policy answer), and confirmed `OPTIONS /query` still returns the right
-`access-control-allow-origin` header from `settings.cors_allowed_origins_list`.
-Nothing in the request/response shape or CORS behavior changed — this
-checkpoint is pure deduplication, not a behavior change.
+Also run live with everything configured from a temporary `.env` (API on port
+8011, `MAX_CITATIONS=8`, nothing exported): `ingest`, `rag-api` and
+`eval --with-generation` all picked it up. A `/query` with `top_k: 10` returned
+8 citations, which the old hardcoded limits of 5 made impossible. The Langfuse
+logger was enabled from the file and targeted localhost. Langfuse itself wasn't
+running, so scores actually arriving there was not re-tested.
 
 `apps/web/src` was swept for the same kind of duplication (API base URL,
 role list) and found already clean — single source of truth in `api.ts`

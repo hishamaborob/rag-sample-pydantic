@@ -3,7 +3,7 @@
 Consistent with this project's "external providers are optional, never
 required for tests" rule (see .env.example): LANGFUSE_PUBLIC_KEY/
 LANGFUSE_SECRET_KEY are unset by default, so `enabled` is False and every
-call here is a silent no-op. Set both (and LANGFUSE_HOST) to actually log
+call here is a silent no-op. Set both (exported or in .env) to actually log
 scores — infra/docker-compose.yml's self-hosted stack auto-provisions a
 working key pair, already wired into .env.example.
 
@@ -19,21 +19,19 @@ backend shouldn't fail the whole eval run.
 
 from __future__ import annotations
 
-import os
-
 import httpx
-
-DEFAULT_HOST = "https://cloud.langfuse.com"
+from providers import Settings
 
 
 class LangfuseScoreLogger:
-    def __init__(self) -> None:
+    def __init__(self, settings: Settings) -> None:
         self._client: httpx.Client | None = None
-        public_key = os.environ.get("LANGFUSE_PUBLIC_KEY")
-        secret_key = os.environ.get("LANGFUSE_SECRET_KEY")
-        if public_key and secret_key:
-            host = os.environ.get("LANGFUSE_HOST", DEFAULT_HOST)
-            self._client = httpx.Client(base_url=host, auth=(public_key, secret_key), timeout=10)
+        if settings.langfuse_public_key and settings.langfuse_secret_key:
+            self._client = httpx.Client(
+                base_url=settings.langfuse_host,
+                auth=(settings.langfuse_public_key, settings.langfuse_secret_key),
+                timeout=settings.langfuse_timeout_seconds,
+            )
 
     @property
     def enabled(self) -> bool:

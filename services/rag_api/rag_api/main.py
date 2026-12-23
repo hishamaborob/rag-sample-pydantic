@@ -34,7 +34,7 @@ from providers import (
     connect_stdio,
 )
 from providers import build_pydantic_ai_model as build_model
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 
 from .agent import AgentAnswer, AgentDeps, answer_question, build_orchestrator_agent
@@ -46,7 +46,8 @@ class QueryRequest(BaseModel):
     query: str
     user_id: str
     role: Role
-    top_k: int = 8
+    # None => Settings.retrieval_top_k. Same bounds as RetrievalRequest.top_k.
+    top_k: int | None = Field(default=None, ge=1, le=50)
 
 
 class FeedbackRequest(BaseModel):
@@ -78,7 +79,14 @@ def create_app(
     @app.post("/query", response_model=RAGAnswer)
     async def query(request: QueryRequest) -> RAGAnswer:
         access = AccessContext(user_id=request.user_id, role=request.role)
-        return await answer_question(agent, request.query, access, retrieval_client)
+        return await answer_question(
+            agent,
+            request.query,
+            access,
+            retrieval_client,
+            top_k=settings.retrieval_top_k if request.top_k is None else request.top_k,
+            max_citations=settings.max_citations,
+        )
 
     @app.post("/feedback", status_code=201)
     async def feedback(request: FeedbackRequest) -> dict[str, str]:
@@ -118,7 +126,8 @@ def main() -> None:
                     use_mock=settings.use_mock_llm,
                     base_url=settings.ollama_base_url,
                     model_name=settings.ollama_generation_model,
-                )
+                ),
+                output_retries=settings.generation_output_retries,
             )
             dynamo = build_dynamo_resource(settings)
             feedback_repo = DynamoDbFeedbackRepository(dynamo.Table("feedback_events"))

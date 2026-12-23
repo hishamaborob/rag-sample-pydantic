@@ -3,8 +3,8 @@
     uv run ingest --source data/sample_docs --strategy structure_aware
     uv run ingest --source data/sample_docs --embedding-provider offline
 
-This is the only module in this service allowed to import boto3,
-qdrant-client, or an embedding adapter directly.
+This is the only module in this service allowed to build storage clients or
+embedding adapters.
 """
 
 from __future__ import annotations
@@ -13,18 +13,16 @@ import argparse
 import asyncio
 from pathlib import Path
 
-from contracts import EmbeddingProvider
 from providers import (
     DynamoDbChunkRepository,
     DynamoDbDocumentRepository,
-    FastEmbedEmbeddingProvider,
     FastEmbedSparseEmbeddingProvider,
-    OllamaEmbeddingProvider,
     QdrantVectorStore,
     Settings,
     build_dynamo_resource,
+    build_embedding_provider,
+    build_qdrant_client,
 )
-from qdrant_client import AsyncQdrantClient
 
 from .auditor import DuplicateAuditor
 from .chunkers import FixedSizeChunker, SentenceWindowChunker, StructureAwareChunker
@@ -37,28 +35,14 @@ _CHUNKERS = {
 }
 
 
-def build_pipeline(strategy: str, embedding_provider_name: str) -> IngestionPipeline:
-    settings = Settings()
+def build_pipeline(strategy: str, settings: Settings) -> IngestionPipeline:
     dynamo = build_dynamo_resource(settings)
     document_repo = DynamoDbDocumentRepository(dynamo.Table("documents"))
     chunk_repo = DynamoDbChunkRepository(dynamo.Table("chunks"))
 
-    embedding_provider: EmbeddingProvider
-    if embedding_provider_name == "ollama":
-        embedding_provider = OllamaEmbeddingProvider(
-            base_url=settings.ollama_base_url,
-            model=settings.ollama_embedding_model,
-        )
-    else:
-        embedding_provider = FastEmbedEmbeddingProvider()
-
-    qdrant_client = AsyncQdrantClient(url=settings.qdrant_url)
-    # Previously hardcoded to the literal "chunks" instead of reading
-    # QDRANT_COLLECTION like every other caller — real drift this
-    # consolidation catches: ingesting into a non-default collection would
-    # silently populate the wrong one.
+    embedding_provider = build_embedding_provider(settings)
     vector_store = QdrantVectorStore(
-        qdrant_client,
+        build_qdrant_client(settings),
         collection_name=settings.qdrant_collection,
         vector_size=embedding_provider.dimension,
     )
@@ -75,13 +59,20 @@ def build_pipeline(strategy: str, embedding_provider_name: str) -> IngestionPipe
 
 
 def main() -> None:
+    settings = Settings()
     parser = argparse.ArgumentParser(description="Ingest data/sample_docs into DynamoDB + Qdrant.")
     parser.add_argument("--source", type=Path, default=Path("data/sample_docs"))
     parser.add_argument("--strategy", choices=sorted(_CHUNKERS), default="structure_aware")
-    parser.add_argument("--embedding-provider", choices=["ollama", "offline"], default="ollama")
+    parser.add_argument(
+        "--embedding-provider",
+        choices=["ollama", "offline"],
+        default=settings.embedding_provider,
+        help="Overrides EMBEDDING_PROVIDER, which search also uses: the two must match.",
+    )
     args = parser.parse_args()
 
-    pipeline = build_pipeline(args.strategy, args.embedding_provider)
+    settings = settings.model_copy(update={"embedding_provider": args.embedding_provider})
+    pipeline = build_pipeline(args.strategy, settings)
     outcomes = asyncio.run(pipeline.ingest_path(args.source))
 
     for outcome in outcomes:

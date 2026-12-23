@@ -1,9 +1,9 @@
 """Eval CLI.
 
-    uv run eval                                    # retrieval-only (Recall@K, MRR)
-    uv run eval --limit 5                          # same, but only 5 cases spread across the corpus
-    uv run eval --with-generation                  # + RAG Triad against a running rag-api
-    USE_MOCK_LLM=true EMBEDDING_PROVIDER=offline uv run eval   # no-daemon path
+uv run eval                                    # retrieval-only (Recall@K, MRR)
+uv run eval --limit 5                          # same, but only 5 cases spread across the corpus
+uv run eval --with-generation                  # + RAG Triad against a running rag-api
+USE_MOCK_LLM=true EMBEDDING_PROVIDER=offline uv run eval   # no-daemon path
 """
 
 from __future__ import annotations
@@ -43,8 +43,7 @@ def _fmt(value: float | None) -> str:
     return f"{value:.3f}" if value is not None else "n/a"
 
 
-async def _run(args: argparse.Namespace) -> None:
-    settings = Settings()
+async def _run(args: argparse.Namespace, settings: Settings) -> None:
     all_cases = load_golden_set(args.golden_set)
     cases = select_cases(all_cases, args.limit)
     if args.limit is not None:
@@ -56,8 +55,14 @@ async def _run(args: argparse.Namespace) -> None:
         http_client = None
         context_relevance_agent = faithfulness_agent = answer_relevance_agent = None
         if args.with_generation:
-            model = build_pydantic_ai_model(use_mock=settings.use_mock_llm)
-            http_client = httpx.AsyncClient(base_url=args.rag_api_url, timeout=180)
+            model = build_pydantic_ai_model(
+                use_mock=settings.use_mock_llm,
+                base_url=settings.ollama_base_url,
+                model_name=settings.ollama_generation_model,
+            )
+            http_client = httpx.AsyncClient(
+                base_url=args.rag_api_url, timeout=settings.eval_http_timeout_seconds
+            )
             context_relevance_agent = build_judge_agent(model, CONTEXT_RELEVANCE_PROMPT)
             faithfulness_agent = build_judge_agent(model, FAITHFULNESS_PROMPT)
             answer_relevance_agent = build_judge_agent(model, ANSWER_RELEVANCE_PROMPT)
@@ -74,7 +79,7 @@ async def _run(args: argparse.Namespace) -> None:
         if http_client is not None:
             await http_client.aclose()
 
-    logger = LangfuseScoreLogger()
+    logger = LangfuseScoreLogger(settings)
     for result in report.case_results:
         scores = {"recall_at_k": result.recall_at_k, "mrr": result.reciprocal_rank}
         if result.context_relevance:
@@ -91,6 +96,7 @@ async def _run(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
+    settings = Settings()
     parser = argparse.ArgumentParser(description="Run the golden-set evaluation harness.")
     parser.add_argument("--golden-set", type=Path, default=Path("data/golden_set.jsonl"))
     parser.add_argument("--top-k", type=int, default=10)
@@ -107,9 +113,9 @@ def main() -> None:
         action="store_true",
         help="Also score the RAG Triad against a running rag-api (POST /query).",
     )
-    parser.add_argument("--rag-api-url", default=Settings().rag_api_url)
+    parser.add_argument("--rag-api-url", default=settings.rag_api_url)
     args = parser.parse_args()
-    asyncio.run(_run(args))
+    asyncio.run(_run(args, settings))
 
 
 if __name__ == "__main__":
