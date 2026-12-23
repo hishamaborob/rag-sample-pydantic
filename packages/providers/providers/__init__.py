@@ -5,6 +5,7 @@ from .embeddings.sparse_offline import FastEmbedSparseEmbeddingProvider
 from .mcp_client import McpRetrievalClient, McpToolError, connect_stdio
 from .pydantic_ai_model import build_pydantic_ai_model
 from .rerankers.cross_encoder import CrossEncoderReranker
+from .settings import Settings, build_dynamo_resource
 from .storage.dynamodb import (
     DynamoDbChunkRepository,
     DynamoDbDocumentRepository,
@@ -24,6 +25,8 @@ __all__ = [
     "McpToolError",
     "OllamaEmbeddingProvider",
     "QdrantVectorStore",
+    "Settings",
+    "build_dynamo_resource",
     "build_pydantic_ai_model",
     "connect_stdio",
 ]

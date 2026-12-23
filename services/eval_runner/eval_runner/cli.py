@@ -10,11 +10,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 from pathlib import Path
 
 import httpx
-from providers import build_pydantic_ai_model, connect_stdio
+from providers import Settings, build_pydantic_ai_model, connect_stdio
 
 from .golden_set import load_golden_set, select_cases
 from .langfuse_logger import LangfuseScoreLogger
@@ -25,10 +24,6 @@ from .rag_triad import (
     build_judge_agent,
 )
 from .runner import EvalReport, EvalRunner
-
-
-def _use_mock() -> bool:
-    return os.environ.get("USE_MOCK_LLM", "false").lower() == "true"
 
 
 def _print_report(report: EvalReport, top_k: int, with_generation: bool) -> None:
@@ -49,18 +44,19 @@ def _fmt(value: float | None) -> str:
 
 
 async def _run(args: argparse.Namespace) -> None:
+    settings = Settings()
     all_cases = load_golden_set(args.golden_set)
     cases = select_cases(all_cases, args.limit)
     if args.limit is not None:
         print(f"Running {len(cases)}/{len(all_cases)} cases: {[c.case_id for c in cases]}")
 
     async with connect_stdio(
-        env_overrides={"EMBEDDING_PROVIDER": os.environ.get("EMBEDDING_PROVIDER", "ollama")}
+        env_overrides={"EMBEDDING_PROVIDER": settings.embedding_provider}
     ) as retrieval_client:
         http_client = None
         context_relevance_agent = faithfulness_agent = answer_relevance_agent = None
         if args.with_generation:
-            model = build_pydantic_ai_model(use_mock=_use_mock())
+            model = build_pydantic_ai_model(use_mock=settings.use_mock_llm)
             http_client = httpx.AsyncClient(base_url=args.rag_api_url, timeout=180)
             context_relevance_agent = build_judge_agent(model, CONTEXT_RELEVANCE_PROMPT)
             faithfulness_agent = build_judge_agent(model, FAITHFULNESS_PROMPT)
@@ -111,9 +107,7 @@ def main() -> None:
         action="store_true",
         help="Also score the RAG Triad against a running rag-api (POST /query).",
     )
-    parser.add_argument(
-        "--rag-api-url", default=os.environ.get("RAG_API_URL", "http://localhost:8001")
-    )
+    parser.add_argument("--rag-api-url", default=Settings().rag_api_url)
     args = parser.parse_args()
     asyncio.run(_run(args))
 

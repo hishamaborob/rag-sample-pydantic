@@ -11,7 +11,6 @@ mcp_retrieval_server as a subprocess — and is what actually runs the service.
 from __future__ import annotations
 
 import asyncio
-import os
 import uuid
 from datetime import UTC, datetime
 
@@ -27,7 +26,13 @@ from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
-from providers import DynamoDbFeedbackRepository, InMemoryTTLCache, connect_stdio
+from providers import (
+    DynamoDbFeedbackRepository,
+    InMemoryTTLCache,
+    Settings,
+    build_dynamo_resource,
+    connect_stdio,
+)
 from providers import build_pydantic_ai_model as build_model
 from pydantic import BaseModel
 from pydantic_ai import Agent
@@ -51,30 +56,21 @@ class FeedbackRequest(BaseModel):
     user_id: str
 
 
-def _use_mock() -> bool:
-    return os.environ.get("USE_MOCK_LLM", "false").lower() == "true"
-
-
 def create_app(
     agent: Agent[AgentDeps, AgentAnswer],
     retrieval_client: RetrievalClient,
     feedback_repo: FeedbackRepository,
+    settings: Settings | None = None,
 ) -> FastAPI:
+    settings = settings or Settings()
     app = FastAPI(title="RAG API")
 
     # apps/web (Vite dev server, default localhost:5173) is the only
     # browser client — origins are configurable since a deployed build
     # would be served from somewhere else entirely.
-    allowed_origins = [
-        origin.strip()
-        for origin in os.environ.get(
-            "CORS_ALLOWED_ORIGINS", "http://localhost:5173"
-        ).split(",")
-        if origin.strip()
-    ]
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=allowed_origins,
+        allow_origins=settings.cors_allowed_origins_list,
         allow_methods=["*"],
         allow_headers=["*"],
     )
@@ -106,37 +102,32 @@ def create_app(
 
 
 def main() -> None:
-    import boto3
     import uvicorn
+
+    settings = Settings()
 
     async def run() -> None:
         async with connect_stdio() as retrieval_client:
             cache = InMemoryTTLCache(
-                ttl_seconds=float(os.environ.get("RETRIEVAL_CACHE_TTL_SECONDS", "300")),
-                max_size=int(os.environ.get("RETRIEVAL_CACHE_MAX_SIZE", "256")),
+                ttl_seconds=settings.retrieval_cache_ttl_seconds,
+                max_size=settings.retrieval_cache_max_size,
             )
             cached_client = CachingRetrievalClient(retrieval_client, cache)
             agent = build_orchestrator_agent(
                 build_model(
-                    use_mock=_use_mock(),
-                    base_url=os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434"),
-                    model_name=os.environ.get("OLLAMA_GENERATION_MODEL", "qwen3:8b"),
+                    use_mock=settings.use_mock_llm,
+                    base_url=settings.ollama_base_url,
+                    model_name=settings.ollama_generation_model,
                 )
             )
-            dynamo = boto3.resource(
-                "dynamodb",
-                endpoint_url=os.environ.get("DYNAMODB_ENDPOINT_URL", "http://localhost:8000"),
-                region_name=os.environ.get("AWS_REGION", "us-east-1"),
-                aws_access_key_id=os.environ.get("AWS_ACCESS_KEY_ID", "local"),
-                aws_secret_access_key=os.environ.get("AWS_SECRET_ACCESS_KEY", "local"),
-            )
+            dynamo = build_dynamo_resource(settings)
             feedback_repo = DynamoDbFeedbackRepository(dynamo.Table("feedback_events"))
-            app = create_app(agent, cached_client, feedback_repo)
+            app = create_app(agent, cached_client, feedback_repo, settings)
             config = uvicorn.Config(
                 app,
-                host=os.environ.get("RAG_API_HOST", "0.0.0.0"),
-                port=int(os.environ.get("RAG_API_PORT", "8001")),
-                log_level=os.environ.get("LOG_LEVEL", "info").lower(),
+                host=settings.rag_api_host,
+                port=settings.rag_api_port,
+                log_level=settings.log_level.lower(),
             )
             await uvicorn.Server(config).serve()
 

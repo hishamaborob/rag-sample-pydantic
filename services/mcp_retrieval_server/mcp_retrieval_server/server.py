@@ -9,9 +9,6 @@ what lets `services/rag_api`'s agent — and this stage's own integration test
 
 from __future__ import annotations
 
-import os
-
-import boto3
 from contracts import (
     AccessContext,
     DocumentRecord,
@@ -27,6 +24,8 @@ from providers import (
     FastEmbedSparseEmbeddingProvider,
     OllamaEmbeddingProvider,
     QdrantVectorStore,
+    Settings,
+    build_dynamo_resource,
 )
 from qdrant_client import AsyncQdrantClient
 
@@ -35,62 +34,45 @@ from .retrieval.query_rewriter import build_model, build_query_rewrite_agent
 from .tools import RetrievalTools
 
 
-def _use_mock() -> bool:
-    return os.environ.get("USE_MOCK_LLM", "false").lower() == "true"
-
-
-def _rewrite_model_name() -> str:
-    """Model routing: query decomposition is a much simpler task than answer
-    generation, so it's allowed its own (smaller/faster) model via
-    OLLAMA_REWRITE_MODEL. Defaults to OLLAMA_GENERATION_MODEL — i.e. routing
-    is opt-in — because pointing it at a *different* model only pays off if
-    your Ollama instance has enough memory to keep both models resident;
-    otherwise every request thrashes on a model swap and loses more than the
-    smaller model saves. See docs/03-phase3-eval-guardrails-observability.md
-    for the trade-off.
-    """
-    generation_model = os.environ.get("OLLAMA_GENERATION_MODEL", "qwen3:8b")
-    return os.environ.get("OLLAMA_REWRITE_MODEL", generation_model)
-
-
-def build_tools() -> RetrievalTools:
-    dynamo = boto3.resource(
-        "dynamodb",
-        endpoint_url=os.environ.get("DYNAMODB_ENDPOINT_URL", "http://localhost:8000"),
-        region_name=os.environ.get("AWS_REGION", "us-east-1"),
-        aws_access_key_id=os.environ.get("AWS_ACCESS_KEY_ID", "local"),
-        aws_secret_access_key=os.environ.get("AWS_SECRET_ACCESS_KEY", "local"),
-    )
+def build_tools(settings: Settings | None = None) -> RetrievalTools:
+    settings = settings or Settings()
+    dynamo = build_dynamo_resource(settings)
     document_repo = DynamoDbDocumentRepository(dynamo.Table("documents"))
 
     embedding_provider: EmbeddingProvider
-    if os.environ.get("EMBEDDING_PROVIDER", "ollama") == "ollama":
+    if settings.embedding_provider == "ollama":
         embedding_provider = OllamaEmbeddingProvider(
-            base_url=os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434"),
-            model=os.environ.get("OLLAMA_EMBEDDING_MODEL", "embeddinggemma"),
+            base_url=settings.ollama_base_url,
+            model=settings.ollama_embedding_model,
         )
     else:
         embedding_provider = FastEmbedEmbeddingProvider()
 
-    qdrant_client = AsyncQdrantClient(url=os.environ.get("QDRANT_URL", "http://localhost:6333"))
+    qdrant_client = AsyncQdrantClient(url=settings.qdrant_url)
     vector_store = QdrantVectorStore(
         qdrant_client,
-        collection_name=os.environ.get("QDRANT_COLLECTION", "chunks"),
+        collection_name=settings.qdrant_collection,
         vector_size=embedding_provider.dimension,
     )
     search_engine = HybridSearchEngine(
         vector_store=vector_store,
         embedding_provider=embedding_provider,
         sparse_embedding_provider=FastEmbedSparseEmbeddingProvider(),
-        reranker=CrossEncoderReranker(
-            model_name=os.environ.get("RERANKER_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2")
-        ),
+        reranker=CrossEncoderReranker(model_name=settings.reranker_model),
     )
 
+    # Model routing: query decomposition is a much simpler task than answer
+    # generation, so it's allowed its own (smaller/faster) model via
+    # OLLAMA_REWRITE_MODEL (settings.effective_rewrite_model). Defaults to
+    # OLLAMA_GENERATION_MODEL — i.e. routing is opt-in — because pointing it
+    # at a *different* model only pays off if your Ollama instance has
+    # enough memory to keep both models resident; otherwise every request
+    # thrashes on a model swap and loses more than the smaller model saves.
+    # See docs/03-phase3-eval-guardrails-observability.md for the trade-off.
     rewrite_model = build_model(
-        use_mock=_use_mock(),
-        base_url=os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434"),
-        model_name=_rewrite_model_name(),
+        use_mock=settings.use_mock_llm,
+        base_url=settings.ollama_base_url,
+        model_name=settings.effective_rewrite_model,
     )
     return RetrievalTools(
         document_repo=document_repo,

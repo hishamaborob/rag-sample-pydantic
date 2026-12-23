@@ -11,10 +11,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 from pathlib import Path
 
-import boto3
 from contracts import EmbeddingProvider
 from providers import (
     DynamoDbChunkRepository,
@@ -23,6 +21,8 @@ from providers import (
     FastEmbedSparseEmbeddingProvider,
     OllamaEmbeddingProvider,
     QdrantVectorStore,
+    Settings,
+    build_dynamo_resource,
 )
 from qdrant_client import AsyncQdrantClient
 
@@ -38,28 +38,29 @@ _CHUNKERS = {
 
 
 def build_pipeline(strategy: str, embedding_provider_name: str) -> IngestionPipeline:
-    dynamo = boto3.resource(
-        "dynamodb",
-        endpoint_url=os.environ.get("DYNAMODB_ENDPOINT_URL", "http://localhost:8000"),
-        region_name=os.environ.get("AWS_REGION", "us-east-1"),
-        aws_access_key_id=os.environ.get("AWS_ACCESS_KEY_ID", "local"),
-        aws_secret_access_key=os.environ.get("AWS_SECRET_ACCESS_KEY", "local"),
-    )
+    settings = Settings()
+    dynamo = build_dynamo_resource(settings)
     document_repo = DynamoDbDocumentRepository(dynamo.Table("documents"))
     chunk_repo = DynamoDbChunkRepository(dynamo.Table("chunks"))
 
     embedding_provider: EmbeddingProvider
     if embedding_provider_name == "ollama":
         embedding_provider = OllamaEmbeddingProvider(
-            base_url=os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434"),
-            model=os.environ.get("OLLAMA_EMBEDDING_MODEL", "embeddinggemma"),
+            base_url=settings.ollama_base_url,
+            model=settings.ollama_embedding_model,
         )
     else:
         embedding_provider = FastEmbedEmbeddingProvider()
 
-    qdrant_client = AsyncQdrantClient(url=os.environ.get("QDRANT_URL", "http://localhost:6333"))
+    qdrant_client = AsyncQdrantClient(url=settings.qdrant_url)
+    # Previously hardcoded to the literal "chunks" instead of reading
+    # QDRANT_COLLECTION like every other caller — real drift this
+    # consolidation catches: ingesting into a non-default collection would
+    # silently populate the wrong one.
     vector_store = QdrantVectorStore(
-        qdrant_client, collection_name="chunks", vector_size=embedding_provider.dimension
+        qdrant_client,
+        collection_name=settings.qdrant_collection,
+        vector_size=embedding_provider.dimension,
     )
 
     return IngestionPipeline(
