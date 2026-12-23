@@ -17,6 +17,7 @@ from providers import (
     Settings,
     build_prompt_provider,
     build_pydantic_ai_model,
+    configure_tracing,
     connect_stdio,
 )
 
@@ -80,6 +81,7 @@ async def _run(args: argparse.Namespace, settings: Settings) -> None:
             context_relevance_agent=context_relevance_agent,
             faithfulness_agent=faithfulness_agent,
             answer_relevance_agent=answer_relevance_agent,
+            trace_content=settings.langfuse_trace_content,
         )
         report = await runner.run(cases)
         if http_client is not None:
@@ -94,9 +96,8 @@ async def _run(args: argparse.Namespace, settings: Settings) -> None:
             scores["faithfulness"] = result.faithfulness.score
         if result.answer_relevance:
             scores["answer_relevance"] = result.answer_relevance.score
-        # A retrieval-only run has no answer, so no trace: its scores are grouped by case ID.
-        trace_id = result.answer_id or result.case_id
-        logger.log_case_scores(trace_id, scores, case_id=result.case_id)
+        if result.trace_id is not None:
+            logger.log_case_scores(result.trace_id, scores, case_id=result.case_id)
     logger.flush()
 
     _print_report(report, args.top_k, args.with_generation)
@@ -123,6 +124,7 @@ def main() -> None:
     )
     parser.add_argument("--rag-api-url", default=settings.rag_api_url)
     args = parser.parse_args()
+    configure_tracing(settings, "eval-runner")
     asyncio.run(_run(args, settings))
 
 

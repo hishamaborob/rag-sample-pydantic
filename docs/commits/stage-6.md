@@ -170,3 +170,21 @@ the right trace, no effect on queries when Langfuse is unreachable.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ```
+
+## Follow-up — Eval score traces and README
+
+```
+fix: show retrieval-only eval scores in Langfuse, rewrite README
+
+- Each eval case gets its own eval_case trace. Retrieval-only scores were
+  stored under the case ID, which has no trace, so Langfuse never listed
+  them
+- Judge model calls are now traced too, inside that trace
+- README: description, quick start, and a walkthrough with commands and
+  expected results for each feature and observability tool
+
+Verified: ruff and mypy clean, 136 tests passing (128 + 8 integration).
+Live: scores listed in Langfuse with and without --with-generation.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+```

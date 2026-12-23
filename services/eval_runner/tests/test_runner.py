@@ -75,7 +75,7 @@ async def test_generation_run_scores_rag_triad_via_mocked_rag_api(ScriptedRetrie
 
     result = report.case_results[0]
     assert result.generation_error is None
-    assert result.answer_id == "trace-1"
+    assert result.trace_id == "trace-1"
     assert result.context_relevance is not None
     assert result.faithfulness is not None
     assert result.answer_relevance is not None
@@ -113,3 +113,16 @@ async def test_generation_run_records_error_without_failing_retrieval_metrics(
     assert result.generation_error is not None
     assert result.context_relevance is None
     assert result.recall_at_k == 1.0  # retrieval metrics are unaffected by the generation failure
+
+
+async def test_case_without_an_answer_gets_its_own_trace(
+    ScriptedRetrievalClient, record_spans
+) -> None:
+    spans = record_spans()
+    runner = EvalRunner(retrieval_client=ScriptedRetrievalClient([]))
+
+    report = await runner.run([CASE, CASE])
+
+    trace_ids = [r.trace_id for r in report.case_results]
+    assert trace_ids == [f"{s.context.trace_id:032x}" for s in spans() if s.name == "eval_case"]
+    assert len(set(trace_ids)) == 2

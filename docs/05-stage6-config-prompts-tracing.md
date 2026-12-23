@@ -343,8 +343,13 @@ row in `feedback_events` and its eval scores all lead to one trace:
 
 Eval scores used to be filed under the golden case ID, which matched no trace.
 `eval --with-generation` now attaches them to the answer they judge, with the
-case ID as metadata. A retrieval-only run has no answer, so it still uses the
-case ID.
+case ID as metadata.
+
+A retrieval-only run has no answer to attach to, so each case also gets its own
+`eval_case` trace, holding the search and any judge calls. Without it the scores
+were invisible: Langfuse accepted and stored them, but its score list leaves out
+scores whose trace doesn't exist. Checking the database, as Stage 3 did, showed
+them there. Checking what a user sees would have caught it.
 
 ### 3.5 Keeping noise out
 
@@ -357,8 +362,8 @@ A **sampler** decides at the first span whether to record a trace.
 `_SkipTransportTraces` refuses ones started by HTTP requests or MCP handshakes.
 `rag_query` always starts its own trace, so questions are unaffected.
 
-MCP tool calls may start a trace, so the direct searches `eval` makes show up
-as `search_knowledge_base` traces. Their query rewrites use tokens as well.
+MCP tool calls may start a trace, so the retrieval server is still traced when
+something without tracing calls it.
 
 ### 3.6 Tokens and cost
 
@@ -389,12 +394,13 @@ last few seconds of traces would otherwise vanish on every deploy.
 
 ### 3.9 Verification
 
-135 tests pass (127 unit, 8 integration), with no Langfuse needed. Live:
+136 tests pass (128 unit, 8 integration), with no Langfuse needed. Live:
 
 | Check | Result |
 |---|---|
 | `/query` with `qwen3:8b` | One trace, spans from both processes, ID equal to `answer_id` |
 | `eval --with-generation --limit 1` | All five scores on that answer's trace |
+| `eval` without generation (mock model) | Scores listed in Langfuse on each case's `eval_case` trace |
 | Blocked prompt, then SIGTERM right away | Trace still arrived |
 | Repeated query (mock model) | `cache.hit=true`, no MCP search |
 | Langfuse unreachable (mock model) | Same latency as with it up; shutdown took 7s |

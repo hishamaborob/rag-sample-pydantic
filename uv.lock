@@ -584,6 +584,7 @@ version = "0.1.0"
 source = { editable = "services/eval_runner" }
 dependencies = [
     { name = "httpx" },
+    { name = "opentelemetry-api" },
     { name = "rag-contracts" },
     { name = "rag-providers" },
 ]
@@ -591,6 +592,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "httpx", specifier = ">=0.27" },
+    { name = "opentelemetry-api", specifier = ">=1.45" },
     { name = "rag-contracts", editable = "packages/contracts" },
     { name = "rag-providers", editable = "packages/providers" },
 ]

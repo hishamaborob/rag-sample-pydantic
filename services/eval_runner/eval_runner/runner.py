@@ -20,12 +20,16 @@ from dataclasses import dataclass, field
 
 import httpx
 from contracts import AccessContext, EvalCase, RetrievalClient, RetrievalRequest
+from opentelemetry import trace
+from opentelemetry.context import Context
 from pydantic_ai import Agent
 
 from .metrics import mean, recall_at_k, reciprocal_rank
 from .rag_triad import Score, score_answer_relevance, score_context_relevance, score_faithfulness
 
 EVAL_USER_ID = "eval-runner"
+
+_tracer = trace.get_tracer(__name__)
 
 
 @dataclass
@@ -37,8 +41,9 @@ class CaseResult:
     faithfulness: Score | None = None
     answer_relevance: Score | None = None
     generation_error: str | None = None
-    # Also the ID of the answer's Langfuse trace.
-    answer_id: str | None = None
+    # The Langfuse trace this case's scores belong to: the answer's if there is
+    # one, otherwise the case's own. None when tracing is off.
+    trace_id: str | None = None
 
 
 @dataclass
@@ -74,11 +79,25 @@ class EvalRunner:
     context_relevance_agent: Agent[None, Score] | None = None
     faithfulness_agent: Agent[None, Score] | None = None
     answer_relevance_agent: Agent[None, Score] | None = None
+    trace_content: bool = False
 
     async def run(self, cases: list[EvalCase]) -> EvalReport:
         return EvalReport(case_results=[await self.run_case(case) for case in cases])
 
     async def run_case(self, case: EvalCase) -> CaseResult:
+        with _tracer.start_as_current_span("eval_case", context=Context()) as span:
+            span.set_attributes({"case_id": case.case_id, "role": case.role})
+            if self.trace_content:
+                span.set_attribute("langfuse.observation.input", case.question)
+            result = await self._run_case(case)
+            span_context = span.get_span_context()
+            if result.trace_id is not None:
+                span.set_attribute("answer_id", result.trace_id)
+            elif span_context.is_valid:
+                result.trace_id = trace.format_trace_id(span_context.trace_id)
+            return result
+
+    async def _run_case(self, case: EvalCase) -> CaseResult:
         access = AccessContext(user_id=EVAL_USER_ID, role=case.role)
         request = RetrievalRequest(query=case.question, access=access, top_k=self.top_k)
         retrieved = await self.retrieval_client.search_knowledge_base(request)
@@ -113,7 +132,7 @@ class EvalRunner:
             "\n\n".join(c["snippet"] for c in payload["citations"]) or "(no citations retrieved)"
         )
         answer_text = payload["answer"]
-        result.answer_id = payload["answer_id"]
+        result.trace_id = payload["answer_id"]
 
         assert self.faithfulness_agent is not None
         assert self.answer_relevance_agent is not None
