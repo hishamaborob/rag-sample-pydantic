@@ -69,3 +69,16 @@ landed in DynamoDB with the correct answer_id linkage.
 
 Co-Authored-By: Claude Fable 5 <noreply@anthropic.com>
 ```
+
+## Addendum: generation-failure graceful degradation
+
+This commit's diff actually includes one more fix not mentioned in the message
+above: hardening `rag_api` so the default generation model (`qwen3:8b`)
+occasionally violating the `AgentAnswer` schema (e.g. responding with an
+`error` field instead of `answer`) degrades gracefully instead of propagating
+an unhandled `500` (`pydantic_ai.exceptions.OutputRetriesExceeded`). This was
+found and fixed in the same working-tree session as the rest of Stage 4, just
+after this message was drafted, so it rode along into the same commit without
+the message being updated to mention it. See `docs/03-...md` §17 for the full
+writeup, and `CLAUDE.md`'s "Current status" for the short version. Recorded
+here for the record rather than amending the already-pushed commit.
