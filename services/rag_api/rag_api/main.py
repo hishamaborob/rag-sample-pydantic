@@ -122,11 +122,20 @@ def create_app(
     return app
 
 
+def _tracing_status(settings: Settings, *, enabled: bool) -> str:
+    if enabled:
+        return f"Langfuse tracing: on ({settings.langfuse_host})"
+    return (
+        "Langfuse tracing: off (LANGFUSE_PUBLIC_KEY / LANGFUSE_SECRET_KEY not set; "
+        "to turn it on, copy .env.example to .env and restart)"
+    )
+
+
 def main() -> None:
     import uvicorn
 
     settings = Settings()
-    configure_tracing(settings, "rag-api")
+    print(_tracing_status(settings, enabled=configure_tracing(settings, "rag-api")), flush=True)
 
     async def run() -> None:
         async with connect_stdio() as retrieval_client:

@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from providers import Settings, StaticPromptProvider
 from providers import build_pydantic_ai_model as build_model
 from rag_api.agent import build_orchestrator_agent
-from rag_api.main import create_app
+from rag_api.main import _tracing_status, create_app
 
 SETTINGS = Settings(_env_file=None, retrieval_top_k=3)
 
@@ -163,3 +163,9 @@ def test_only_queries_are_traced_once(
     client.post("/query", json={"query": "q", "user_id": "u1", "role": "hr"})
 
     assert [s.name for s in spans() if s.parent is None] == ["rag_query"]
+
+
+def test_startup_message_says_how_to_turn_tracing_on() -> None:
+    assert "off" in _tracing_status(SETTINGS, enabled=False)
+    assert ".env.example" in _tracing_status(SETTINGS, enabled=False)
+    assert "on (http" in _tracing_status(SETTINGS, enabled=True)

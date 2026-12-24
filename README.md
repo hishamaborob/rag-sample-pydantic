@@ -33,7 +33,7 @@ flowchart LR
 # 1. Models and settings
 ollama pull qwen3:8b
 ollama pull embeddinggemma
-cp .env.example .env          # the defaults work as they are
+cp .env.example .env          # required for tracing; the defaults work as they are
 
 # 2. Databases and dashboards (the first start takes a few minutes)
 cd infra
@@ -46,7 +46,7 @@ cd ..
 # 3. Load the documents and start the API
 uv sync --all-packages
 uv run ingest
-uv run rag-api                # keep this running
+uv run rag-api                # keep this running; it should print "Langfuse tracing: on"
 ```
 
 In a second terminal, start the web UI:
@@ -229,7 +229,7 @@ make down      # stop the containers and keep the data
 |---|---|
 | Answers fail, and the log mentions Ollama or a refused connection | Check `ollama list` works and shows both models |
 | `ResourceNotFoundException` or empty sources | Run `make bootstrap-dynamodb` in `infra`, then `uv run ingest` |
-| No traces in Langfuse | Check that `.env` exists, then restart `rag-api` |
+| No traces in Langfuse | Look at the first line `rag-api` prints. If it says `Langfuse tracing: off`, run `cp .env.example .env` and restart it. Questions asked before that were not recorded |
 | Grafana is empty | Ask a question first. The charts cover recent activity only |
 | `make up` says a port is in use | It needs 3000, 3001, 6333, 6334, 8000, 9002, 9003 and 9090 |
 
