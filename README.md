@@ -4,6 +4,8 @@ Ask questions about a company's internal documents and get answers with sources,
 
 This is a learning project that builds Retrieval-Augmented Generation (RAG) the way a production system would: access control, hybrid search, guardrails, evaluation, caching, metrics and tracing. Everything runs on your machine, including the language model. The documents belong to a made-up company, AcmeCorp.
 
+**New to RAG?** Start with the article: [From RAG demo to production: build the parts most tutorials skip](https://medium.com/@hisham.aborob/from-rag-demo-to-production-build-the-parts-most-tutorials-skip-9b9823ce71bc). It explains each part and why it matters, using this project.
+
 ## How it works
 
 ```mermaid
